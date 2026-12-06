@@ -1,92 +1,55 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { AlertTriangle, Camera, CheckCircle2, LogOut, Plus, ScanLine, XCircle } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { AppHeader, HeaderIconButton } from "@/components/mobile/app-header"
 import { Button } from "@/components/ui/button"
+import { InfoSection } from "@/components/input/info-section"
+import { TypeCard, type ScanMode } from "@/components/input/type-card"
+import { TypePickerSheet } from "@/components/input/type-picker-sheet"
+import { ConfirmSheet } from "@/components/input/confirm-sheet"
+import { SuccessScreen } from "@/components/input/success-screen"
+import { ScanCapture } from "@/components/input/scan-capture"
+import { useExternalScanner } from "@/hooks/use-external-scanner"
+import { scanFeedback } from "@/lib/scan-feedback"
+import { displayNameOf } from "@/lib/user-display"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
+  addSerials,
+  addType,
+  infoFilledCount,
+  kategoriOf,
+  removeSerial,
+  removeType,
+  setTarget,
+  totalUnits,
+  validateForSave,
+  type AddResult,
+  type Info,
+  type TypeRow,
+} from "@/lib/input-form"
+import { cn } from "@/lib/utils"
 
-const BarcodeScanner = dynamic(
-  () => import("@/components/input/BarcodeScanner"),
-  { ssr: false }
-)
+const BarcodeScanner = dynamic(() => import("@/components/input/BarcodeScanner"), { ssr: false })
 
-const TIPE_MESIN = [
-  { kode: "NA-F10JSZ1", kategori: "front-load" as const },
-  { kode: "NA-F70JSZ1", kategori: "front-load" as const },
-  { kode: "NA-F80JSZ1", kategori: "front-load" as const },
-  { kode: "NA-F90JSZ1", kategori: "front-load" as const },
-  { kode: "NA-W110BBZ3A", kategori: "top-load" as const },
-  { kode: "NA-W130FCV3A", kategori: "top-load" as const },
-  { kode: "NA-W150FCV3A", kategori: "top-load" as const },
-  { kode: "NA-W76BBZ2H", kategori: "top-load" as const },
-  { kode: "NA-W76BBZ4H", kategori: "top-load" as const },
-  { kode: "NA-W78BCV1V", kategori: "top-load" as const },
-  { kode: "NA-W80BBZ3A", kategori: "top-load" as const },
-  { kode: "NA-W80BBZ4H", kategori: "top-load" as const },
-  { kode: "NA-W80FCU3A", kategori: "top-load" as const },
-  { kode: "NA-W80FCV3A", kategori: "top-load" as const },
-  { kode: "NA-W90BBZ3A", kategori: "top-load" as const },
-  { kode: "NA-W90FCU3A", kategori: "top-load" as const },
-  { kode: "NA-W90FCV3A", kategori: "top-load" as const },
-  { kode: "NA-W96BBZ2H", kategori: "top-load" as const },
-]
+const BACKUP_KEY = "pending-pengiriman-submit-v1"
+const MODE_KEY = "scan-mode-v1"
 
-const TIPE_MESIN_FRONT_LOAD = TIPE_MESIN.filter((t) =>
-  t.kode.startsWith("NA-F")
-)
-const TIPE_MESIN_TOP_LOAD = TIPE_MESIN.filter((t) =>
-  t.kode.startsWith("NA-W")
-)
+const EMPTY_INFO: Info = { toko: "", nomorDo: "", kendaraan: "", supir: "", catatan: "" }
 
-const getKategori = (kodeTipe: string): "front-load" | "top-load" => {
-  return kodeTipe.startsWith("NA-F") ? "front-load" : "top-load"
+type PendingSubmitPayload = {
+  toko_tujuan: string
+  nomor_do: string
+  nomor_kendaraan: string
+  nama_supir_vendor: string
+  tanggal_pengiriman: string
+  catatan: string | null
+  details: Array<{ tipe: string; serials: string[] }>
 }
 
-type BarisTipe = {
-  id: string
-  tipe: string
-  serials: string[]
-  draftSerial: string
-  maxSerial: string
-}
-
-function newBaris(): BarisTipe {
-  return {
-    id: crypto.randomUUID(),
-    tipe: "",
-    serials: [],
-    draftSerial: "",
-    maxSerial: "",
-  }
-}
+type Message = { kind: "ok" | "err"; text: string } | null
 
 function getLocalDateString(d: Date) {
   const y = d.getFullYear()
@@ -98,225 +61,203 @@ function getLocalDateString(d: Date) {
 function formatRpcError(message: string) {
   const marker = "INVALID_INPUT:"
   const idx = message.indexOf(marker)
-  if (idx !== -1) {
-    return message.slice(idx + marker.length).trim()
+  return idx !== -1 ? message.slice(idx + marker.length).trim() : message
+}
+
+function describeAdd(res: AddResult, kode: string): Message {
+  const errs: string[] = []
+  if (res.duplicates.length) {
+    errs.push(
+      res.duplicates.map((d) => `${d.sn} sudah discan di ${d.kode}`).join(", ") + "."
+    )
   }
-  return message
-}
-
-function normalizeUpper(value: string) {
-  return value.trim().toUpperCase()
-}
-
-const BACKUP_KEY = "pending-pengiriman-submit-v1"
-
-type PendingSubmitPayload = {
-  toko_tujuan: string
-  nomor_do: string
-  nomor_kendaraan: string
-  nama_supir_vendor: string
-  tanggal_pengiriman: string
-  catatan: string | null
-  details: Array<{
-    tipe: string
-    serials: string[]
-  }>
+  if (res.invalid.length) {
+    errs.push(`Format nomor seri tidak dikenali: ${res.invalid.join(", ")}.`)
+  }
+  if (res.overTarget.length) {
+    errs.push(`Target ${kode} sudah tercapai, ${res.overTarget.length} nomor tidak ditambahkan.`)
+  }
+  const ok =
+    res.added.length === 1
+      ? `${res.added[0]} masuk ke ${kode}.`
+      : res.added.length > 1
+        ? `${res.added.length} nomor seri masuk ke ${kode}.`
+        : ""
+  if (errs.length) return { kind: "err", text: [ok, ...errs].filter(Boolean).join(" ") }
+  if (ok) return { kind: "ok", text: ok }
+  return null
 }
 
 export default function InputPengirimanPage() {
-  const [tokoTujuan, setTokoTujuan] = useState("")
-  const [nomorDo, setNomorDo] = useState("")
-  const [nomorKendaraan, setNomorKendaraan] = useState("")
-  const [namaSupirVendor, setNamaSupirVendor] = useState("")
-  const [catatan, setCatatan] = useState("")
-  const [baris, setBaris] = useState<BarisTipe[]>(() => [newBaris()])
-  const [formError, setFormError] = useState<string | null>(null)
-  const [successMsg, setSuccessMsg] = useState<string | null>(null)
+  const router = useRouter()
+  const [userName, setUserName] = useState("")
+  const [info, setInfo] = useState<Info>(EMPTY_INFO)
+  const [infoOpen, setInfoOpen] = useState(true)
+  const [rows, setRows] = useState<TypeRow[]>([])
+  const rowsRef = useRef<TypeRow[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [mode, setMode] = useState<ScanMode>("kamera")
+  const [message, setMessage] = useState<Message>(null)
+  const [lastSn, setLastSn] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [success, setSuccess] = useState<string | null>(null)
   const [backupPending, setBackupPending] = useState(false)
   const [retryingBackup, setRetryingBackup] = useState(false)
-  const [scannerState, setScannerState] = useState<{
-    open: boolean
-    lineId: string
-    kategori: "front-load" | "top-load"
-  } | null>(null)
+  const [scannerRowId, setScannerRowId] = useState<string | null>(null)
+  const [captureValue, setCaptureValue] = useState("")
+  const captureRef = useRef<HTMLInputElement>(null)
 
-  const barisRef = useRef(baris)
-  const scannerStateRef = useRef(scannerState)
-  useEffect(() => {
-    barisRef.current = baris
-  }, [baris])
-  useEffect(() => {
-    scannerStateRef.current = scannerState
-  }, [scannerState])
+  const commitRows = useCallback((next: TypeRow[]) => {
+    rowsRef.current = next
+    setRows(next)
+  }, [])
 
-  const totalSerial = useMemo(
-    () => baris.reduce((acc, b) => acc + b.serials.length, 0),
-    [baris]
+  useEffect(() => {
+    const saved = localStorage.getItem(MODE_KEY)
+    if (saved === "alat" || saved === "kamera") setMode(saved)
+    setBackupPending(Boolean(localStorage.getItem(BACKUP_KEY)))
+    createClient()
+      .auth.getUser()
+      .then(({ data }) => setUserName(displayNameOf(data.user)))
+      .catch(() => setUserName("Pengguna"))
+  }, [])
+
+  const changeMode = useCallback((m: ScanMode) => {
+    setMode(m)
+    localStorage.setItem(MODE_KEY, m)
+  }, [])
+
+  // Di mode alat, kotak scan selalu siap menerima tembakan berikutnya.
+  useEffect(() => {
+    if (mode === "alat" && !success) captureRef.current?.focus()
+  }, [mode, activeId, success])
+
+  const addToRow = useCallback(
+    (rowId: string | null, raws: string[]) => {
+      const row = rowsRef.current.find((r) => r.id === rowId)
+      if (!row) {
+        setMessage({ kind: "err", text: "Pilih tipe dulu sebelum scan." })
+        scanFeedback(false)
+        return false
+      }
+      const res = addSerials(rowsRef.current, row.id, raws)
+      const next = res.added.length
+        ? res.rows.map((r) => (r.id === row.id ? { ...r, open: true } : r))
+        : res.rows
+      commitRows(next)
+      if (res.added.length) setLastSn(res.added[res.added.length - 1])
+      const msg = describeAdd(res, row.kode)
+      setMessage(msg)
+      scanFeedback(res.added.length > 0 && msg?.kind === "ok")
+      return res.added.length > 0
+    },
+    [commitRows]
   )
 
-  const resetForm = useCallback(() => {
-    setTokoTujuan("")
-    setNomorDo("")
-    setNomorKendaraan("")
-    setNamaSupirVendor("")
-    setCatatan("")
-    setBaris([newBaris()])
-    setFormError(null)
-  }, [])
+  const scanBlocked = Boolean(success) || pickerOpen || confirmOpen || scannerRowId !== null
+  useExternalScanner({
+    enabled: !scanBlocked,
+    captureRef,
+    onScan: (value, viaBurst) => {
+      if (viaBurst && mode !== "alat") changeMode("alat")
+      setCaptureValue("")
+      addToRow(activeId, [value])
+      requestAnimationFrame(() => captureRef.current?.focus())
+    },
+  })
 
-  const saveBackupToLocal = useCallback((payload: PendingSubmitPayload) => {
-    if (typeof window === "undefined") return
-    localStorage.setItem(BACKUP_KEY, JSON.stringify(payload))
-    setBackupPending(true)
-  }, [])
+  function updateInfo(patch: Partial<Info>) {
+    setInfo((prev) => ({ ...prev, ...patch }))
+  }
 
-  const clearBackupLocal = useCallback(() => {
-    if (typeof window === "undefined") return
-    localStorage.removeItem(BACKUP_KEY)
-    setBackupPending(false)
-  }, [])
+  function handlePickType(kode: string) {
+    const id = crypto.randomUUID()
+    commitRows(addType(rowsRef.current, kode, id))
+    setActiveId(id)
+    setPickerOpen(false)
+    setMessage(null)
+  }
 
-  const readBackupLocal = useCallback((): PendingSubmitPayload | null => {
-    if (typeof window === "undefined") return null
-    const raw = localStorage.getItem(BACKUP_KEY)
-    if (!raw) return null
-    try {
-      return JSON.parse(raw) as PendingSubmitPayload
-    } catch {
-      return null
-    }
-  }, [])
+  function handleRemoveType(id: string) {
+    const next = removeType(rowsRef.current, id)
+    commitRows(next)
+    if (activeId === id) setActiveId(next.at(-1)?.id ?? null)
+  }
 
-  useEffect(() => {
-    setBackupPending(Boolean(readBackupLocal()))
-  }, [readBackupLocal])
-
-  function validate(): string | null {
-    if (!tokoTujuan.trim()) {
-      return "Toko tujuan wajib diisi."
-    }
-    if (!nomorKendaraan.trim()) {
-      return "Nomor kendaraan wajib diisi."
-    }
-    if (!nomorDo.trim()) {
-      return "Nomor DO wajib diisi."
-    }
-    if (!namaSupirVendor.trim()) {
-      return "Nama supir/vendor wajib diisi."
-    }
-    if (baris.length === 0) {
-      return "Minimal ada satu tipe barang."
-    }
-    for (let i = 0; i < baris.length; i++) {
-      const b = baris[i]
-      if (!b.tipe.trim()) {
-        return `Baris ${i + 1}: pilih tipe mesin cuci.`
-      }
-      if (b.serials.length < 1) {
-        return `Tipe "${b.tipe}": minimal tambahkan satu nomor seri.`
-      }
-      if (b.maxSerial.trim()) {
-        const parsed = Number(b.maxSerial)
-        if (!Number.isInteger(parsed) || parsed < 1) {
-          return `Tipe "${b.tipe}": maksimal nomor seri harus bilangan bulat minimal 1.`
-        }
-        if (b.serials.length > parsed) {
-          return `Tipe "${b.tipe}": jumlah serial (${b.serials.length}) melebihi batas maksimal (${parsed}).`
-        }
-      }
-    }
-    const seen = new Map<string, string>()
-    for (const b of baris) {
-      for (const raw of b.serials) {
-        const sn = raw.trim()
-        if (!sn) {
-          return "Nomor seri tidak boleh kosong."
-        }
-        const key = sn.toLowerCase()
-        if (seen.has(key)) {
-          return `Nomor seri "${sn}" duplikat (juga muncul pada tipe "${seen.get(key)}"). Satu pengiriman tidak boleh memuat nomor seri yang sama.`
-        }
-        seen.set(key, b.tipe)
-      }
-    }
-    return null
+  function patchRow(id: string, patch: Partial<TypeRow>) {
+    commitRows(rowsRef.current.map((r) => (r.id === id ? { ...r, ...patch } : r)))
   }
 
   function handleOpenConfirm() {
-    setSuccessMsg(null)
-    const err = validate()
+    const err = validateForSave(info, rows)
     if (err) {
-      setFormError(err)
+      setMessage({ kind: "err", text: err })
+      if (infoFilledCount(info) < 4) setInfoOpen(true)
       return
     }
-    setFormError(null)
+    setMessage(null)
     setConfirmOpen(true)
   }
 
   async function handleConfirmSave() {
-    const err = validate()
+    const err = validateForSave(info, rows)
     if (err) {
-      setFormError(err)
+      setMessage({ kind: "err", text: err })
       setConfirmOpen(false)
       return
     }
-
     setSaving(true)
-    setFormError(null)
-
-    const payload = baris.map((b) => ({
-      tipe: normalizeUpper(b.tipe),
-      serials: b.serials.map((s) => normalizeUpper(s)),
-    }))
-    const requestPayload: PendingSubmitPayload = {
-      toko_tujuan: normalizeUpper(tokoTujuan),
-      nomor_do: normalizeUpper(nomorDo),
-      nomor_kendaraan: normalizeUpper(nomorKendaraan),
-      nama_supir_vendor: normalizeUpper(namaSupirVendor),
+    const payload: PendingSubmitPayload = {
+      toko_tujuan: info.toko.trim().toUpperCase(),
+      nomor_do: info.nomorDo.trim().toUpperCase(),
+      nomor_kendaraan: info.kendaraan.trim().toUpperCase(),
+      nama_supir_vendor: info.supir.trim().toUpperCase(),
       tanggal_pengiriman: getLocalDateString(new Date()),
-      catatan: catatan.trim() ? normalizeUpper(catatan) : null,
-      details: payload,
+      catatan: info.catatan.trim() ? info.catatan.trim().toUpperCase() : null,
+      // Urutan scan (terlama dulu), sama seperti sebelumnya.
+      details: rows.map((r) => ({ tipe: r.kode, serials: [...r.serials].reverse() })),
     }
-
-    const supabase = createClient()
-    const { data, error } = await supabase.rpc("submit_pengiriman_staff", {
-      p_toko_tujuan: requestPayload.toko_tujuan,
-      p_nomor_do: requestPayload.nomor_do,
-      p_nomor_kendaraan: requestPayload.nomor_kendaraan,
-      p_nama_supir_vendor: requestPayload.nama_supir_vendor,
-      p_tanggal_pengiriman: requestPayload.tanggal_pengiriman,
-      p_catatan: requestPayload.catatan,
-      p_details: requestPayload.details,
+    const { data, error } = await createClient().rpc("submit_pengiriman_staff", {
+      p_toko_tujuan: payload.toko_tujuan,
+      p_nomor_do: payload.nomor_do,
+      p_nomor_kendaraan: payload.nomor_kendaraan,
+      p_nama_supir_vendor: payload.nama_supir_vendor,
+      p_tanggal_pengiriman: payload.tanggal_pengiriman,
+      p_catatan: payload.catatan,
+      p_details: payload.details,
     })
-
     setSaving(false)
-
+    setConfirmOpen(false)
     if (error) {
-      saveBackupToLocal(requestPayload)
-      setFormError(formatRpcError(error.message))
+      localStorage.setItem(BACKUP_KEY, JSON.stringify(payload))
+      setBackupPending(true)
+      setMessage({ kind: "err", text: formatRpcError(error.message) })
       return
     }
-
-    clearBackupLocal()
-    setConfirmOpen(false)
-    setSuccessMsg(
-      `Pengiriman berhasil disimpan (ID: ${data ?? "—"}). Form telah dikosongkan untuk entri berikutnya.`
+    localStorage.removeItem(BACKUP_KEY)
+    setBackupPending(false)
+    setSuccess(
+      `${payload.toko_tujuan} · DO ${payload.nomor_do} · ${totalUnits(rows)} unit` +
+        (data ? ` · ID ${String(data).slice(0, 8)}` : "")
     )
-    resetForm()
   }
 
   async function retryBackupSubmission() {
-    const backup = readBackupLocal()
+    const raw = localStorage.getItem(BACKUP_KEY)
+    let backup: PendingSubmitPayload | null = null
+    try {
+      backup = raw ? (JSON.parse(raw) as PendingSubmitPayload) : null
+    } catch {
+      backup = null
+    }
     if (!backup) {
       setBackupPending(false)
       return
     }
     setRetryingBackup(true)
-    setFormError(null)
-    const supabase = createClient()
-    const { data, error } = await supabase.rpc("submit_pengiriman_staff", {
+    const { data, error } = await createClient().rpc("submit_pengiriman_staff", {
       p_toko_tujuan: backup.toko_tujuan,
       p_nomor_do: backup.nomor_do,
       p_nomor_kendaraan: backup.nomor_kendaraan,
@@ -327,477 +268,226 @@ export default function InputPengirimanPage() {
     })
     setRetryingBackup(false)
     if (error) {
-      setFormError(
-        `Retry gagal: ${formatRpcError(error.message)}. Backup tetap tersimpan dan bisa dicoba lagi.`
-      )
-      return
-    }
-    clearBackupLocal()
-    setSuccessMsg(`Backup pengiriman berhasil dikirim ulang (ID: ${data ?? "—"}).`)
-  }
-
-  function updateBaris(id: string, patch: Partial<BarisTipe>) {
-    setBaris((prev) =>
-      prev.map((b) => (b.id === id ? { ...b, ...patch } : b))
-    )
-  }
-
-  function tambahTipe() {
-    setBaris((prev) => [...prev, newBaris()])
-  }
-
-  function hapusTipe(id: string) {
-    setBaris((prev) => {
-      if (prev.length <= 1) return prev
-      return prev.filter((b) => b.id !== id)
-    })
-  }
-
-  function tambahSerial(b: BarisTipe) {
-    const sn = b.draftSerial.trim()
-    if (!sn) {
-      setFormError("Masukkan nomor seri sebelum menambah.")
-      return
-    }
-    if (b.maxSerial.trim()) {
-      const max = Number(b.maxSerial)
-      if (Number.isInteger(max) && max > 0 && b.serials.length >= max) {
-        setFormError(
-          `Tipe "${b.tipe || "tanpa tipe"}" sudah mencapai batas maksimal ${max} serial.`
-        )
-        return
-      }
-    }
-    const duplicate = barisRef.current.some((row) =>
-      row.serials.some((serial) => serial.trim().toLowerCase() === sn.toLowerCase())
-    )
-    if (duplicate) {
-      setFormError(`Nomor seri "${sn}" sudah terdaftar di pengiriman ini.`)
-      return
-    }
-    setFormError(null)
-    updateBaris(b.id, {
-      serials: [...b.serials, normalizeUpper(sn)],
-      draftSerial: "",
-    })
-  }
-
-  function hapusSerial(barisId: string, index: number) {
-    setBaris((prev) =>
-      prev.map((b) =>
-        b.id === barisId
-          ? { ...b, serials: b.serials.filter((_, i) => i !== index) }
-          : b
-      )
-    )
-  }
-
-  function handleBarcodeResult(serialNumbers: string[]) {
-    const st = scannerStateRef.current
-    if (!st?.open) return
-    const lineId = st.lineId
-    const prev = barisRef.current
-
-    const seen = new Map<string, string>()
-    for (const b of prev) {
-      for (const raw of b.serials) {
-        seen.set(raw.trim().toLowerCase(), b.tipe)
-      }
-    }
-
-    const toAdd: string[] = []
-    const skipped: string[] = []
-    const maxLimited: string[] = []
-    const selectedRow = prev.find((b) => b.id === lineId)
-    const max = selectedRow?.maxSerial.trim()
-      ? Number(selectedRow.maxSerial)
-      : null
-    let remaining =
-      max && Number.isInteger(max) && max > 0
-        ? Math.max(0, max - (selectedRow?.serials.length ?? 0))
-        : Number.POSITIVE_INFINITY
-
-    for (const raw of serialNumbers) {
-      const sn = normalizeUpper(raw)
-      if (!sn) continue
-      if (remaining <= 0) {
-        maxLimited.push(sn)
-        continue
-      }
-      const key = sn.toLowerCase()
-      if (seen.has(key)) {
-        skipped.push(sn)
-        continue
-      }
-      const lineTipe = prev.find((b) => b.id === lineId)?.tipe ?? ""
-      seen.set(key, lineTipe)
-      toAdd.push(sn)
-      remaining -= 1
-    }
-
-    if (toAdd.length > 0) {
-      const row = prev.find((b) => b.id === lineId)
-      updateBaris(lineId, {
-        serials: [...(row?.serials ?? []), ...toAdd],
+      setMessage({
+        kind: "err",
+        text: `Kirim ulang gagal: ${formatRpcError(error.message)}. Backup tetap tersimpan.`,
       })
-      setSuccessMsg(
-        `${toAdd.length} nomor seri berhasil ditambahkan.`
-      )
-    } else {
-      setSuccessMsg(null)
+      return
     }
-
-    if (skipped.length > 0) {
-      const dupDetail = skipped
-        .map((sn) => {
-          const t = seen.get(sn.toLowerCase())
-          return `"${sn}" (tipe "${t ?? "—"}")`
-        })
-        .join(", ")
-      const totalInput = serialNumbers.filter((s) => s.trim()).length
-      setFormError(
-        toAdd.length === 0 && skipped.length === totalInput
-          ? `Nomor seri berikut sudah terdaftar: ${dupDetail}.`
-          : `Nomor duplikat dilewati: ${dupDetail}.`
-      )
-    } else if (toAdd.length > 0) {
-      setFormError(null)
-    }
-    if (maxLimited.length > 0) {
-      const limit = max && Number.isInteger(max) && max > 0 ? max : 0
-      setFormError(
-        `Batas maksimal serial untuk tipe ini (${limit}) sudah tercapai. ${maxLimited.length} serial tidak ditambahkan.`
-      )
-    }
+    localStorage.removeItem(BACKUP_KEY)
+    setBackupPending(false)
+    setMessage({ kind: "ok", text: `Backup pengiriman terkirim (ID: ${data ?? "—"}).` })
   }
+
+  function resetForm() {
+    setInfo(EMPTY_INFO)
+    setInfoOpen(true)
+    commitRows([])
+    setActiveId(null)
+    setMessage(null)
+    setLastSn(null)
+    setCaptureValue("")
+    setSuccess(null)
+  }
+
+  async function handleLogout() {
+    const hasData = infoFilledCount(info) > 0 || info.catatan.trim() !== "" || rows.length > 0
+    if (hasData && !success && !window.confirm("Form masih berisi data. Tetap keluar? Data akan hilang.")) {
+      return
+    }
+    await createClient().auth.signOut()
+    router.refresh()
+    router.push("/login")
+  }
+
+  const activeRow = rows.find((r) => r.id === activeId) ?? null
+  const scannerRow = rows.find((r) => r.id === scannerRowId) ?? null
+  const total = totalUnits(rows)
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 pb-10 sm:p-6">
-      {successMsg ? (
-        <Card className="border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/40">
-          <CardContent className="text-emerald-900 dark:text-emerald-100 pt-6 text-sm">
-            {successMsg}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {formError ? (
-        <Card className="border-destructive/40 bg-destructive/5">
-          <CardContent className="text-destructive pt-6 text-sm" role="alert">
-            {formError}
-          </CardContent>
-        </Card>
-      ) : null}
-      {backupPending ? (
-        <Card className="border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40">
-          <CardContent className="pt-6 text-sm text-amber-900 dark:text-amber-100">
-            Pengiriman sebelumnya gagal terkirim ke database dan sudah dibackup di perangkat ini.
-            <div className="mt-3">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => void retryBackupSubmission()}
-                disabled={retryingBackup}
-              >
-                {retryingBackup ? "Mengirim ulang…" : "Kirim ulang backup"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Data pengiriman</CardTitle>
-          <CardDescription>
-            Isi toko, kendaraan, lalu tambah tipe mesin cuci dan nomor seri per
-            tipe.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="toko">Toko tujuan</Label>
-              <Input
-                id="toko"
-                value={tokoTujuan}
-                onChange={(e) => setTokoTujuan(e.target.value)}
-                placeholder="Nama toko / cabang"
-                className="h-10"
-                autoComplete="organization"
-              />
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="nomor-do">Nomor DO</Label>
-              <Input
-                id="nomor-do"
-                value={nomorDo}
-                onChange={(e) => setNomorDo(e.target.value)}
-                placeholder="Contoh: DO-0426-001"
-                className="h-10"
-                autoComplete="off"
-              />
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="kendaraan">Nomor kendaraan</Label>
-              <Input
-                id="kendaraan"
-                value={nomorKendaraan}
-                onChange={(e) => setNomorKendaraan(e.target.value)}
-                placeholder="B 1234 XYZ"
-                className="h-10"
-                autoComplete="off"
-              />
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="supir-vendor">Nama supir / vendor</Label>
-              <Input
-                id="supir-vendor"
-                value={namaSupirVendor}
-                onChange={(e) => setNamaSupirVendor(e.target.value)}
-                placeholder="Nama supir atau vendor"
-                className="h-10"
-                autoComplete="off"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <Label className="text-base">Detail barang</Label>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={tambahTipe}
-              >
-                Tambah tipe barang
-              </Button>
-            </div>
-
-            <div className="space-y-4">
-              {baris.map((b, idx) => (
-                <Card
-                  key={b.id}
-                  className="border-border/80 bg-muted/20 shadow-none"
+    <div className="mx-auto flex h-[100dvh] w-full max-w-md flex-col bg-background md:shadow-xl">
+      <AppHeader
+        title="Input pengiriman"
+        subtitle={userName ? `${userName} · Staf` : "Staf"}
+        right={
+          <>
+            <div
+              role="radiogroup"
+              aria-label="Cara scan"
+              className="flex h-10 rounded-xl bg-white/10 p-1 text-xs font-semibold"
+            >
+              {(
+                [
+                  ["kamera", "Kamera", Camera],
+                  ["alat", "Alat", ScanLine],
+                ] as const
+              ).map(([m, label, Icon]) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === m}
+                  aria-label={m === "alat" ? "Alat scan" : "Kamera"}
+                  onClick={() => changeMode(m)}
+                  className={cn(
+                    "flex items-center gap-1 rounded-lg px-2.5",
+                    mode === m ? "bg-white text-[#24395c]" : "text-white/80"
+                  )}
                 >
-                  <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 pb-2">
-                    <CardTitle className="text-sm font-medium">
-                      Tipe #{idx + 1}
-                    </CardTitle>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="text-destructive hover:text-destructive h-8 shrink-0"
-                      disabled={baris.length <= 1}
-                      onClick={() => hapusTipe(b.id)}
-                    >
-                      Hapus tipe
-                    </Button>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="space-y-2">
-                      <Label className="text-xs">Tipe mesin cuci</Label>
-                      <Select
-                        value={b.tipe || undefined}
-                        onValueChange={(v) =>
-                          updateBaris(b.id, { tipe: v })
-                        }
-                      >
-                        <SelectTrigger className="h-10 w-full">
-                          <SelectValue placeholder="Pilih tipe" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectLabel>Front Load (1 Tabung)</SelectLabel>
-                            {TIPE_MESIN_FRONT_LOAD.map((t) => (
-                              <SelectItem key={t.kode} value={t.kode}>
-                                {t.kode}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                          <SelectGroup>
-                            <SelectLabel>Top Load (2 Tabung)</SelectLabel>
-                            {TIPE_MESIN_TOP_LOAD.map((t) => (
-                              <SelectItem key={t.kode} value={t.kode}>
-                                {t.kode}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="text-xs">
-                        Maksimal nomor seri untuk tipe ini (opsional)
-                      </Label>
-                      <Input
-                        value={b.maxSerial}
-                        onChange={(e) =>
-                          updateBaris(b.id, {
-                            maxSerial: e.target.value.replace(/[^\d]/g, ""),
-                          })
-                        }
-                        placeholder="Contoh: 10"
-                        className="h-10"
-                        inputMode="numeric"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="text-xs">Scan nomor seri (manual)</Label>
-                      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                        <Input
-                          value={b.draftSerial}
-                          onChange={(e) =>
-                            updateBaris(b.id, {
-                              draftSerial: e.target.value,
-                            })
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault()
-                              tambahSerial(b)
-                            }
-                          }}
-                          placeholder="Ketik nomor seri"
-                          className="h-10 min-w-0 flex-1"
-                          autoComplete="off"
-                        />
-                        {b.tipe.trim() ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            className="h-10 shrink-0 sm:w-auto"
-                            onClick={() =>
-                              setScannerState({
-                                open: true,
-                                lineId: b.id,
-                                kategori: getKategori(b.tipe),
-                              })
-                            }
-                          >
-                            Scan Serial Number
-                          </Button>
-                        ) : null}
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="h-10 shrink-0 sm:w-auto"
-                          onClick={() => tambahSerial(b)}
-                        >
-                          Tambah
-                        </Button>
-                      </div>
-                      <p className="text-muted-foreground text-xs">
-                        Jumlah unit otomatis:{" "}
-                        <span className="text-foreground font-medium">
-                          {b.serials.length}
-                        </span>
-                      </p>
-                    </div>
-
-                    {b.serials.length > 0 ? (
-                      <ul className="border-border divide-border max-h-48 divide-y overflow-y-auto rounded-lg border">
-                        {b.serials.map((sn, i) => (
-                          <li
-                            key={`${b.id}-${i}-${sn}`}
-                            className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
-                          >
-                            <span className="font-mono text-xs break-all">
-                              {sn}
-                            </span>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="text-destructive hover:text-destructive h-8 shrink-0"
-                              onClick={() => hapusSerial(b.id, i)}
-                            >
-                              Hapus
-                            </Button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-muted-foreground text-xs">
-                        Belum ada nomor seri untuk tipe ini.
-                      </p>
-                    )}
-                  </CardContent>
-                </Card>
+                  <Icon className="size-3.5" />
+                  {label}
+                </button>
               ))}
             </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="catatan">Catatan / keterangan (opsional)</Label>
-            <Textarea
-              id="catatan"
-              value={catatan}
-              onChange={(e) => setCatatan(e.target.value)}
-              placeholder="Contoh: kirim pagi, hubungi penerima …"
-              rows={3}
-            />
-          </div>
-        </CardContent>
-        <CardFooter className="flex flex-col gap-3 border-t pt-6 sm:flex-row sm:justify-between">
-          <p className="text-muted-foreground text-xs sm:order-2">
-            Total nomor seri:{" "}
-            <span className="text-foreground font-medium">{totalSerial}</span>
-          </p>
-          <Button
-            type="button"
-            className="w-full sm:order-1 sm:w-auto"
-            onClick={handleOpenConfirm}
-          >
-            Simpan pengiriman
-          </Button>
-        </CardFooter>
-      </Card>
-
-      <BarcodeScanner
-        isOpen={Boolean(scannerState?.open)}
-        kategori={scannerState?.kategori ?? "front-load"}
-        onClose={() => setScannerState(null)}
-        onResult={handleBarcodeResult}
+            <HeaderIconButton label="Keluar" onClick={() => void handleLogout()}>
+              <LogOut />
+            </HeaderIconButton>
+          </>
+        }
       />
 
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent showClose={!saving}>
-          <DialogHeader>
-            <DialogTitle>Simpan pengiriman?</DialogTitle>
-            <DialogDescription>
-              Data akan disimpan ke database. Pastikan semua nomor seri sudah
-              benar.
-            </DialogDescription>
-            <ul className="text-foreground mt-3 list-inside list-disc text-left text-sm">
-              <li>Toko: {tokoTujuan.trim() || "—"}</li>
-              <li>Nomor DO: {nomorDo.trim() || "—"}</li>
-              <li>Kendaraan: {nomorKendaraan.trim() || "—"}</li>
-              <li>Supir/Vendor: {namaSupirVendor.trim() || "—"}</li>
-              <li>
-                {baris.length} tipe, {totalSerial} nomor seri
-              </li>
-            </ul>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving}
-              onClick={() => setConfirmOpen(false)}
-            >
-              Batal
+      {success ? (
+        <SuccessScreen summary={success} onNew={resetForm} />
+      ) : (
+        <>
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pt-3">
+            {backupPending ? (
+              <div className="flex shrink-0 items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-900">
+                <AlertTriangle className="size-4 shrink-0" />
+                <p className="min-w-0 flex-1 text-xs font-medium">
+                  Ada pengiriman yang belum terkirim (tersimpan di HP ini).
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="shrink-0 bg-amber-100 text-amber-900 hover:bg-amber-200"
+                  disabled={retryingBackup}
+                  onClick={() => void retryBackupSubmission()}
+                >
+                  {retryingBackup ? "Mengirim…" : "Kirim ulang"}
+                </Button>
+              </div>
+            ) : null}
+
+            <div className="shrink-0">
+              <InfoSection info={info} onChange={updateInfo} open={infoOpen} onOpenChange={setInfoOpen} />
+            </div>
+
+            {mode === "alat" ? (
+              <div className="shrink-0">
+                <ScanCapture
+                  inputRef={captureRef}
+                  activeKode={activeRow?.kode ?? null}
+                  value={captureValue}
+                  onChange={setCaptureValue}
+                />
+              </div>
+            ) : null}
+
+            {message ? (
+              <div
+                role={message.kind === "err" ? "alert" : "status"}
+                className={cn(
+                  "flex shrink-0 items-start gap-2 rounded-xl border px-3 py-2 text-sm font-medium",
+                  message.kind === "ok"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-red-200 bg-red-50 text-red-800"
+                )}
+              >
+                {message.kind === "ok" ? (
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                ) : (
+                  <XCircle className="mt-0.5 size-4 shrink-0" />
+                )}
+                <span className="min-w-0 break-words">{message.text}</span>
+              </div>
+            ) : null}
+
+            <div className="flex shrink-0 items-center justify-between">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Barang · {rows.length} tipe
+              </p>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="flex h-9 items-center gap-1 rounded-xl bg-[#e3e9f3] px-3 text-sm font-bold text-[#24395c] active:bg-[#d5deec]"
+              >
+                <Plus className="size-4" />
+                Tipe
+              </button>
+            </div>
+
+            <div className="-mx-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3 pb-3 pt-0.5">
+              {rows.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="flex w-full flex-col items-center gap-1 rounded-2xl border-2 border-dashed border-[#d5dbe5] px-4 py-8 text-center"
+                >
+                  <Plus className="size-6 text-[#35548a]" />
+                  <span className="text-sm font-semibold text-slate-700">Ketuk + Tipe untuk mulai</span>
+                  <span className="text-xs text-slate-500">Pilih tipe barang, lalu scan nomor serinya.</span>
+                </button>
+              ) : (
+                rows.map((row) => (
+                  <TypeCard
+                    key={row.id}
+                    row={row}
+                    active={row.id === activeId}
+                    mode={mode}
+                    lastSn={lastSn}
+                    onPick={() => setActiveId(row.id)}
+                    onScanCamera={() => {
+                      setActiveId(row.id)
+                      setScannerRowId(row.id)
+                    }}
+                    onToggle={() => patchRow(row.id, { open: !row.open })}
+                    onRemoveSerial={(sn) => commitRows(removeSerial(rowsRef.current, row.id, sn))}
+                    onRemoveType={() => handleRemoveType(row.id)}
+                    onTarget={(n) => commitRows(setTarget(rowsRef.current, row.id, n))}
+                    onManual={(sn) => addToRow(row.id, [sn])}
+                  />
+                ))
+              )}
+            </div>
+          </div>
+
+          <footer className="flex shrink-0 items-center gap-3 border-t border-slate-200/80 bg-white px-4 pt-3 pb-[max(env(safe-area-inset-bottom),12px)]">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total</p>
+              <p className="text-xl font-extrabold leading-none tabular-nums text-slate-900">
+                {total} <span className="text-sm font-bold text-slate-500">unit</span>
+              </p>
+            </div>
+            <Button type="button" size="lg" className="flex-1" onClick={handleOpenConfirm}>
+              Simpan pengiriman
             </Button>
-            <Button type="button" disabled={saving} onClick={handleConfirmSave}>
-              {saving ? "Menyimpan…" : "Ya, simpan"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </footer>
+        </>
+      )}
+
+      <TypePickerSheet
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        usedKodes={rows.map((r) => r.kode)}
+        onPick={handlePickType}
+      />
+      <ConfirmSheet
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        info={info}
+        rows={rows}
+        saving={saving}
+        onConfirm={() => void handleConfirmSave()}
+      />
+      <BarcodeScanner
+        isOpen={scannerRow !== null}
+        kategori={scannerRow ? kategoriOf(scannerRow.kode) : "front-load"}
+        kode={scannerRow?.kode}
+        onClose={() => setScannerRowId(null)}
+        onResult={(list) => addToRow(scannerRowId, list)}
+      />
     </div>
   )
 }

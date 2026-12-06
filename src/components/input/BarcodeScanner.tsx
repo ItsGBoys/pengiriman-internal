@@ -22,6 +22,8 @@ export interface BarcodeScannerProps {
   onClose: () => void
   onResult: (serialNumbers: string[]) => void
   kategori: "front-load" | "top-load"
+  /** Kode tipe untuk label di layar scanner. */
+  kode?: string
 }
 
 export default function BarcodeScanner({
