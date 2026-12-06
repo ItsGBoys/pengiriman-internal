@@ -32,7 +32,7 @@ export function statusLabel(status: string | null) {
   return status?.replace(/_/g, " ") ?? "—"
 }
 
-export function sumDetailJumlah(row: PengirimanListRow) {
+export function sumDetailJumlah(row: { detail_pengiriman: DetailJumlahRow[] | null }) {
   const details = row.detail_pengiriman
   if (!details?.length) return 0
   return details.reduce((acc, d) => acc + (Number(d.jumlah) || 0), 0)

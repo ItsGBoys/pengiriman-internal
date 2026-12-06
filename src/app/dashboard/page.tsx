@@ -1,28 +1,25 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import Link from "next/link"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Boxes, LogOut, Store, Truck } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
-import {
-  formatTanggalPengiriman,
-  PengirimanListRow,
-  StatusBadge,
-  sumDetailJumlah,
-} from "@/components/dashboard/pengiriman-display"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { AppHeader, HeaderIconButton } from "@/components/mobile/app-header"
+import { ShipmentCard } from "@/components/mobile/shipment-card"
+import { StatTile } from "@/components/mobile/stat-tile"
+import { useLogout } from "@/components/mobile/manager-nav"
+import { formatTanggalPengiriman, sumDetailJumlah } from "@/components/dashboard/pengiriman-display"
+import { unitsPerType } from "@/lib/rekap-aggregates"
+import { cn } from "@/lib/utils"
+
+type TodayRow = {
+  id: string
+  tanggal_pengiriman: string
+  toko_tujuan: string | null
+  nomor_do: string | null
+  nomor_kendaraan: string | null
+  detail_pengiriman: { tipe_mesin: string | null; jumlah: number | null }[] | null
+}
 
 function getLocalDateString(d: Date) {
   const y = d.getFullYear()
@@ -32,70 +29,33 @@ function getLocalDateString(d: Date) {
 }
 
 export default function DashboardPage() {
-  const [rows, setRows] = useState<PengirimanListRow[]>([])
-  const [totalHariIni, setTotalHariIni] = useState(0)
-  const [totalUnitHariIni, setTotalUnitHariIni] = useState(0)
-  const [tokoHariIni, setTokoHariIni] = useState(0)
+  const logout = useLogout()
+  const [rows, setRows] = useState<TodayRow[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [live, setLive] = useState(false)
 
   const refresh = useCallback(async () => {
-    const supabase = createClient()
-    const todayStr = getLocalDateString(new Date())
-    setLoadError(null)
-
-    const latestRes = await supabase
+    const { data, error } = await createClient()
       .from("pengiriman")
       .select(
         `
         id,
         tanggal_pengiriman,
         toko_tujuan,
+        nomor_do,
         nomor_kendaraan,
-        status,
-        detail_pengiriman ( jumlah )
+        detail_pengiriman ( tipe_mesin, jumlah )
       `
       )
-      .order("tanggal_pengiriman", { ascending: false })
+      .eq("tanggal_pengiriman", getLocalDateString(new Date()))
       .order("id", { ascending: false })
-      .limit(10)
-
-    if (latestRes.error) {
-      setLoadError(latestRes.error.message)
-      setLoading(false)
-      return
+    if (error) {
+      setLoadError(error.message)
+    } else {
+      setLoadError(null)
+      setRows((data ?? []) as TodayRow[])
     }
-
-    const todayRes = await supabase
-      .from("pengiriman")
-      .select(
-        `
-        id,
-        toko_tujuan,
-        detail_pengiriman ( jumlah )
-      `
-      )
-      .eq("tanggal_pengiriman", todayStr)
-
-    if (todayRes.error) {
-      setLoadError(todayRes.error.message)
-      setLoading(false)
-      return
-    }
-
-    const todayData = (todayRes.data ?? []) as PengirimanListRow[]
-
-    setTotalHariIni(todayData.length)
-    setTotalUnitHariIni(
-      todayData.reduce((acc, row) => acc + sumDetailJumlah(row), 0)
-    )
-    const tokoUnik = new Set(
-      todayData
-        .map((r) => r.toko_tujuan?.trim())
-        .filter((t): t is string => Boolean(t && t.length > 0))
-    )
-    setTokoHariIni(tokoUnik.size)
-    setRows((latestRes.data ?? []) as PengirimanListRow[])
     setLoading(false)
   }, [])
 
@@ -107,146 +67,123 @@ export default function DashboardPage() {
     const supabase = createClient()
     const channel = supabase
       .channel("dashboard-pengiriman")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "pengiriman" },
-        () => {
-          void refresh()
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "detail_pengiriman" },
-        () => {
-          void refresh()
-        }
-      )
-      .subscribe()
-
+      .on("postgres_changes", { event: "*", schema: "public", table: "pengiriman" }, () => {
+        void refresh()
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "detail_pengiriman" }, () => {
+        void refresh()
+      })
+      .subscribe((status) => setLive(status === "SUBSCRIBED"))
     return () => {
       void supabase.removeChannel(channel)
     }
   }, [refresh])
 
+  const totalUnit = useMemo(() => rows.reduce((a, r) => a + sumDetailJumlah(r), 0), [rows])
+  const tokoCount = useMemo(
+    () => new Set(rows.map((r) => r.toko_tujuan?.trim()).filter(Boolean)).size,
+    [rows]
+  )
+  const perType = useMemo(() => unitsPerType(rows), [rows])
+  const maxType = perType[0]?.units || 1
+  const dash = loading ? "…" : undefined
+
+  const todayLabel = new Date().toLocaleDateString("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  })
+
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Ringkasan pengiriman hari ini dan data terbaru.
-        </p>
-      </div>
-
-      {loadError ? (
-        <Card className="border-destructive/40 bg-destructive/5">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-destructive text-base">
-              Gagal memuat data
-            </CardTitle>
-            <CardDescription className="text-destructive/90">
-              {loadError}. Periksa nama tabel/kolom di Supabase (public.pengiriman,
-              public.detail_pengiriman), relasi FK, RLS, dan Realtime yang aktif
-              untuk kedua tabel.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      ) : null}
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Total pengiriman hari ini</CardDescription>
-            <CardTitle className="text-3xl tabular-nums">
-              {loading ? "…" : totalHariIni}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-muted-foreground text-xs">
-              Berdasarkan kolom tanggal sama dengan hari ini (zona waktu browser).
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Total unit mesin cuci dikirim hari ini</CardDescription>
-            <CardTitle className="text-3xl tabular-nums">
-              {loading ? "…" : totalUnitHariIni}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-muted-foreground text-xs">
-              Jumlah dari penjumlahan kolom jumlah pada detail_pengiriman untuk
-              pengiriman hari ini.
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="sm:col-span-2 lg:col-span-1">
-          <CardHeader className="pb-2">
-            <CardDescription>Jumlah toko dilayani hari ini</CardDescription>
-            <CardTitle className="text-3xl tabular-nums">
-              {loading ? "…" : tokoHariIni}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-muted-foreground text-xs">
-              Toko unik (toko_tujuan) pada pengiriman dengan tanggal hari ini.
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Pengiriman terbaru</CardTitle>
-          <CardDescription>10 entri terakhir, diurutkan tanggal &amp; id.</CardDescription>
-        </CardHeader>
-        <CardContent className="px-0 sm:px-6">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Tanggal</TableHead>
-                <TableHead className="min-w-[140px]">Toko tujuan</TableHead>
-                <TableHead>Nomor kendaraan</TableHead>
-                <TableHead className="text-right">Total unit</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-muted-foreground h-24 text-center">
-                    Memuat…
-                  </TableCell>
-                </TableRow>
-              ) : rows.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-muted-foreground h-24 text-center">
-                    Belum ada data pengiriman.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                rows.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell className="whitespace-nowrap">
-                      {formatTanggalPengiriman(row.tanggal_pengiriman)}
-                    </TableCell>
-                    <TableCell className="max-w-[200px] truncate font-medium">
-                      {row.toko_tujuan ?? "—"}
-                    </TableCell>
-                    <TableCell>{row.nomor_kendaraan ?? "—"}</TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {sumDetailJumlah(row)}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={row.status} />
-                    </TableCell>
-                  </TableRow>
-                ))
+    <>
+      <AppHeader
+        title="Dashboard"
+        subtitle={todayLabel}
+        right={
+          <>
+            <span
+              className={cn(
+                "flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold",
+                live ? "bg-emerald-400/20 text-emerald-100" : "bg-white/10 text-white/60"
               )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-    </div>
+              title={live ? "Data diperbarui otomatis" : "Menyambungkan…"}
+            >
+              <span className={cn("size-1.5 rounded-full", live ? "bg-emerald-300" : "bg-white/50")} />
+              Live
+            </span>
+            <HeaderIconButton label="Keluar" onClick={() => void logout()}>
+              <LogOut />
+            </HeaderIconButton>
+          </>
+        }
+      />
+
+      <div className="space-y-3 px-3 py-3">
+        {loadError ? (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            Gagal memuat data: {loadError}
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-3 gap-2">
+          <StatTile label="Pengiriman" value={dash ?? rows.length} icon={Truck} />
+          <StatTile label="Unit" value={dash ?? totalUnit} icon={Boxes} />
+          <StatTile label="Toko" value={dash ?? tokoCount} icon={Store} />
+        </div>
+
+        <section className="rounded-2xl bg-white p-3.5 shadow-[0_4px_14px_rgba(15,23,42,.06)]">
+          <h2 className="text-sm font-bold text-slate-900">Unit per tipe hari ini</h2>
+          {perType.length === 0 ? (
+            <p className="py-3 text-sm text-slate-500">{loading ? "Memuat…" : "Belum ada unit hari ini."}</p>
+          ) : (
+            <ul className="mt-2.5 space-y-2">
+              {perType.map((t) => (
+                <li key={t.kode} className="grid grid-cols-[110px_1fr_auto] items-center gap-2 text-xs">
+                  <span className="truncate font-semibold text-slate-700">{t.kode}</span>
+                  <span className="h-2.5 overflow-hidden rounded-full bg-slate-100">
+                    <span
+                      className="block h-full rounded-full bg-[#35548a]"
+                      style={{ width: `${Math.max(4, (t.units / maxType) * 100)}%` }}
+                    />
+                  </span>
+                  <span className="w-8 text-right font-bold tabular-nums text-slate-900">{t.units}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <div className="flex items-center justify-between pt-1">
+          <h2 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+            Pengiriman hari ini
+          </h2>
+          <Link href="/dashboard/daftar-pengiriman" className="text-xs font-semibold text-[#35548a]">
+            Lihat semua
+          </Link>
+        </div>
+        {loading ? (
+          <p className="py-6 text-center text-sm text-slate-500">Memuat…</p>
+        ) : rows.length === 0 ? (
+          <p className="rounded-2xl border-2 border-dashed border-[#d5dbe5] py-8 text-center text-sm text-slate-500">
+            Belum ada pengiriman hari ini.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {rows.map((r) => (
+              <ShipmentCard
+                key={r.id}
+                href={`/dashboard/daftar-pengiriman/${r.id}`}
+                toko={r.toko_tujuan ?? "—"}
+                meta={[r.nomor_do, r.nomor_kendaraan, formatTanggalPengiriman(r.tanggal_pengiriman)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                units={sumDetailJumlah(r)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   )
 }

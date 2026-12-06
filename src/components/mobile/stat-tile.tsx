@@ -19,8 +19,8 @@ export function StatTile({
         className
       )}
     >
-      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        {Icon ? <Icon className="size-3.5 text-[#35548a]" /> : null}
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+        {Icon ? <Icon className="size-3.5 shrink-0 text-[#35548a]" /> : null}
         <span className="truncate">{label}</span>
       </div>
       <div className="mt-1.5 text-[22px] font-extrabold leading-none tabular-nums text-slate-900">
