@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 
-const YoloScanner = dynamic(
+const BarcodeScanner = dynamic(
   () => import("@/components/input/BarcodeScanner"),
   { ssr: false }
 )
@@ -758,7 +758,7 @@ export default function InputPengirimanPage() {
         </CardFooter>
       </Card>
 
-      <YoloScanner
+      <BarcodeScanner
         isOpen={Boolean(scannerState?.open)}
         kategori={scannerState?.kategori ?? "front-load"}
         onClose={() => setScannerState(null)}

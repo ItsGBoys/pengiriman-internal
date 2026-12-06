@@ -13,7 +13,7 @@ Perusahaan bergerak dalam distribusi produk elektronik khususnya mesin cuci Pana
 ### 1.2 Tujuan sistem
 
 1. **Mengotomatisasi** pencatatan nomor seri melalui pemindaian barcode pada stiker kemasan.  
-2. **Memvalidasi format** nomor seri sesuai aturan bisnis (10 karakter: tahun 2 digit, bulan 1 karakter, 7 digit urutan).  
+2. **Memvalidasi format** nomor seri sesuai aturan bisnis (10 karakter: tahun 2 digit, bulan 1 karakter, minggu, lini, dan 5 digit urutan).  
 3. **Menyentralikan data** pada basis data terstruktur dengan autentikasi dan pemisahan hak akses.  
 4. **Menyediakan dasbor dan rekap** agar manajer dapat memantau aktivitas pengiriman secara **kontinyu** (termasuk pembaruan **realtime** pada dasbor utama).
 
@@ -32,7 +32,7 @@ Perusahaan bergerak dalam distribusi produk elektronik khususnya mesin cuci Pana
 
 ### 2.1 Gambaran umum
 
-Sistem dirancang sebagai **aplikasi web** berbasis **Next.js 14 (App Router)**. Lapisan klien menangani antarmuka, pemindaian kamera, dan **inferensi YOLOv8** di peramban melalui **ONNX Runtime Web**. Lapisan backend bersifat **Backend-as-a-Service** dengan **Supabase** (PostgreSQL, autentikasi, Realtime). Komponen AI tidak berjalan di server produksi untuk inferensi barcode; model **ONNX** diunduh oleh klien dan dieksekusi di **WASM**, lalu wilayah yang terdeteksi diteruskan ke **html5-qrcode** (decoder berbasis ZXing) untuk membaca isi barcode.
+Sistem dirancang sebagai **aplikasi web** berbasis **Next.js 14 (App Router)**. Lapisan klien menangani antarmuka dan pemindaian kamera. Barcode dibaca langsung di peramban oleh **html5-qrcode** (decoder berbasis ZXing, memakai `BarcodeDetector` bawaan peramban bila tersedia) pada **seluruh frame** kamera. Lapisan backend bersifat **Backend-as-a-Service** dengan **Supabase** (PostgreSQL, autentikasi, Realtime).
 
 ### 2.2 Diagram arsitektur (ASCII)
 
@@ -47,7 +47,7 @@ Sistem dirancang sebagai **aplikasi web** berbasis **Next.js 14 (App Router)**. 
                     │     Next.js 14 — App Router (Vercel)      │
                     │  ┌─────────────┐    ┌──────────────────┐   │
                     │  │ /input      │    │ /dashboard/*     │   │
-                    │  │ YOLO+ONNX   │    │ Realtime + Rekap │   │
+                    │  │ Kamera +    │    │ Realtime + Rekap │   │
                     │  │ html5-qrcode│    │ Recharts, PDF/XLS│   │
                     │  └──────┬──────┘    └────────┬─────────┘   │
                     └─────────┼─────────────────────┼────────────┘
@@ -68,8 +68,7 @@ Sistem dirancang sebagai **aplikasi web** berbasis **Next.js 14 (App Router)**. 
 |-----------|--------|-------------|
 | **Next.js 14 (App Router)** | Framework full-stack React, routing, middleware | SSR/CSR fleksibel, proteksi rute server-side, ekosistem matang untuk produksi. |
 | **Supabase (PostgreSQL + Auth + Realtime)** | Basis data, autentikasi, langganan perubahan data | Mengurangi beban operasi DB sendiri; RLS dapat dikonfigurasi di proyek; Realtime mendukung dasbor “hidup”. |
-| **YOLOv8 + ONNX Runtime Web** | Deteksi region barcode pada frame video | Model ringan di klien; tidak membebani GPU server; cocok untuk skenario lapangan dengan kamera perangkat. |
-| **html5-qrcode + ZXing** | Dekode barcode (Code 128, EAN, UPC, QR) | Perpustakaan stabil untuk berbagai format; dipakai pada hasil crop dari detektor YOLO. |
+| **html5-qrcode + ZXing** | Dekode barcode (Code 128, EAN, UPC, Code 39/93, ITF, Codabar, QR) langsung dari kamera | Perpustakaan stabil untuk berbagai format; berjalan sepenuhnya di klien tanpa model tambahan, dan memakai `BarcodeDetector` bawaan peramban bila didukung. |
 | **Tailwind CSS + shadcn/ui (Radix)** | Styling dan komponen UI | Pengembangan UI konsisten, aksesibilitas dasar melalui primitif Radix. |
 | **Vercel** | Hosting dan CI/CD untuk Next.js | Integrasi native dengan Next.js; HTTPS dan penyebaran global. |
 
@@ -88,10 +87,10 @@ Sistem dirancang sebagai **aplikasi web** berbasis **Next.js 14 (App Router)**. 
 - Form multi-baris: **toko tujuan**, **nomor kendaraan**, **catatan**, serta **beberapa tipe mesin** dengan daftar nomor seri per tipe.  
 - Penyimpanan melalui **RPC** `submit_pengiriman_staff` agar header, detail, dan nomor seri tersimpan dalam **satu transaksi**.
 
-### 3.3 Sistem scan barcode dengan YOLOv8
+### 3.3 Sistem scan barcode
 
-- Modul pemindaian (mis. `YoloScanner`) memanfaatkan **model ONNX** (`public/models/barcode-detector.onnx`), **praproses** frame kamera, **inferensi** di peramban, **overlay** kotak deteksi dan skor kepercayaan, lalu **crop** ke **html5-qrcode** untuk dekode.  
-- Validasi teks hasil baca terhadap **regex** nomor seri Panasonic (10 karakter sesuai aturan tahun/bulan/urutan).  
+- Modul pemindaian (`src/components/input/BarcodeScanner.tsx`) memakai **html5-qrcode** untuk membaca barcode dari **seluruh frame** kamera belakang (tanpa kotak bidik).  
+- Teks hasil baca divalidasi ketat terhadap format nomor seri Panasonic (10 karakter: tahun, bulan, minggu, lini, urutan); hanya kandidat yang valid yang masuk daftar.  
 - Dukungan **multi-scan** per sesi dengan ringkasan daftar dan tombol selesai (selaras dengan alur bisnis satu kendaraan banyak unit).
 
 ### 3.4 Dasbor realtime manajer
@@ -175,7 +174,7 @@ profiles.id → auth.users
 ### 5.2 Input pengiriman & scan barcode
 
 1. Staf mengisi metadata pengiriman dan menambah baris per **tipe mesin**.  
-2. Nomor seri dapat dimasukkan manual atau melalui **scan** (kamera + YOLO + html5-qrcode).  
+2. Nomor seri dapat dimasukkan manual atau melalui **scan** (kamera + html5-qrcode).  
 3. Aplikasi memvalidasi format dan duplikasi lintas baris sebelum kirim.  
 4. Konfirmasi simpan memanggil RPC **`submit_pengiriman_staff`**; sukses mengosongkan form dan menampilkan pesan.
 
@@ -192,31 +191,29 @@ profiles.id → auth.users
 
 ---
 
-## 6. Implementasi YOLOv8
+## 6. Implementasi Pemindaian Barcode
 
-### 6.1 Dataset
+### 6.1 Dekode barcode
 
-Kumpulan **foto barcode nomor seri Panasonic** pada stiker kemasan (variasi pencahayaan, sudut, dan jarak), disiapkan untuk pelatihan deteksi objek tunggal (kelas barcode/stiker).
+`BarcodeScanner` membuka kamera belakang melalui **html5-qrcode** (12 fps, seluruh frame) dengan format Code 128, EAN-13/8, UPC-A/E, Code 39/93, ITF, Codabar, dan QR. Bila peramban mendukung, `BarcodeDetector` bawaan dipakai untuk dekode yang lebih cepat; selain itu dipakai ZXing.
 
-### 6.2 Preprocessing & augmentasi
+### 6.2 Validasi nomor seri
 
-Pipeline anotasi dan augmentasi dilakukan dengan bantuan platform seperti **Roboflow** (resize, flip, variasi cahaya, dll.) agar model tahan kondisi lapangan.
+Teks hasil baca dibersihkan dari karakter non-alfanumerik, lalu dicari kandidat 10 karakter dengan format `YY M W L SSSSS`:
 
-### 6.3 Metrik pelatihan (contoh pelaporan skripsi)
-
-| Metrik | Nilai |
+| Bagian | Aturan |
 |--------|--------|
-| Precision | 99,2% |
-| Recall | 88,9% |
-| mAP@0,5 | 88,6% |
+| `YY` | 2 digit tahun |
+| `M` | bulan `1`–`9` atau `O`/`N`/`D` |
+| `W` | minggu `1`–`5` |
+| `L` | 1 digit lini produksi |
+| `SSSSS` | 5 digit urutan |
 
-### 6.4 Export ONNX & inferensi peramban
+Kandidat valid terakhir yang dipilih, agar prefix/suffix tambahan pada barcode diabaikan. Nomor seri yang sudah ada di sesi scan tidak ditambahkan dua kali.
 
-Model diekspor ke format **ONNX** dan disajikan statis di **`public/models/barcode-detector.onnx`**. Pada klien, **ONNX Runtime Web** (WASM) menjalankan inferensi; konfigurasi **webpack** proyek mengalias modul ke **`ort.min.js`** agar kompatibel dengan bundler Next.js (menghindari error terkait `import.meta`).
+### 6.3 Catatan riwayat
 
-### 6.5 Integrasi dengan html5-qrcode
-
-Koordinat kotak dengan **confidence** di atas ambang (mis. 0,5) dipetakan ke koordinat video, **dicrop**, lalu diteruskan ke **html5-qrcode** untuk dekode **Code 128** (dan format lain yang dikonfigurasi). Teks hasil baca difilter dengan **regex** nomor seri sebelum dimasukkan ke daftar scan.
+Versi awal memakai detektor **YOLOv8** (ONNX Runtime Web) untuk mencari area stiker sebelum dekode. Pendekatan ini sudah dihapus: pemindaian seluruh frame dengan validasi format yang ketat lebih cepat dan cukup akurat di lapangan, tanpa perlu mengunduh model.
 
 ---
 
@@ -261,19 +258,19 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 npm run dev
 ```
 
-Buka `http://localhost:3000`. Pastikan model ONNX dapat diunduh oleh peramban (dan jalur WASM ONNX Runtime dapat diakses sesuai konfigurasi proyek).
+Buka `http://localhost:3000`. Akses kamera untuk pemindaian memerlukan HTTPS atau `localhost`.
 
 ### 7.6 Deployment ke Vercel
 
 1. Hubungkan repositori ke **Vercel**.  
 2. Set environment variables yang sama seperti `.env.local`.  
-3. Deploy; periksa bahwa aset **`/models/barcode-detector.onnx`** tersedia di produksi.
+3. Deploy.
 
 ---
 
 ## 8. Rencana Pengembangan
 
-1. **Penambahan dan diversifikasi dataset** guna menaikkan **recall** pada kondisi ekstrim (malam, silau, stiker rusak).  
+1. **Peningkatan keterbacaan** pada kondisi ekstrim (malam, silau, stiker rusak).  
 2. **Notifikasi realtime** (push atau email) ketika volume harian melampaui ambang atau terjadi anomaly.  
 3. **Aplikasi mobile native** atau PWA teroptimal untuk kamera dan performa di lapangan.  
 4. **Integrasi ERP** perusahaan untuk sinkronisasi stok, faktur, dan master toko.
@@ -304,15 +301,12 @@ Versi mengacu pada **`package.json`** proyek (rentang semver ditulis sebagaimana
 | jspdf | ^4.2.1 |
 | lucide-react | ^1.7.0 |
 | next | 14.2.35 |
-| onnxruntime-web | ^1.24.3 |
-| opencv.js | ^1.2.1 |
 | radix-ui | ^1.4.3 |
 | react | ^18 |
 | react-dom | ^18 |
 | recharts | ^3.8.1 |
 | shadcn | ^4.1.2 |
 | tailwind-merge | ^3.5.0 |
-| tesseract.js | ^7.0.0 |
 | tw-animate-css | ^1.4.0 |
 | xlsx | ^0.18.5 |
 
@@ -329,11 +323,10 @@ Versi mengacu pada **`package.json`** proyek (rentang semver ditulis sebagaimana
 | tailwindcss | ^3.4.1 |
 | typescript | ^5 |
 
-### 9.3 Dependensi transitif relevan (inferensi & tipe)
+### 9.3 Dependensi transitif relevan
 
 | Paket | Peran |
 |-------|--------|
-| onnxruntime-common | Tipe API bersama ONNX Runtime (mis. `InferenceSession` pada kode klien). |
 | zxing (melalui html5-qrcode) | Dekode barcode pada lapisan html5-qrcode. |
 
 ---
@@ -342,7 +335,7 @@ Versi mengacu pada **`package.json`** proyek (rentang semver ditulis sebagaimana
 
 - **Produk:** mesin cuci Panasonic; **barcode** Code 128 pada stiker putih.  
 - **Front load:** stiker di **samping** dus; **top load:** stiker di **depan** dus — diarahkan dalam UI input pemindaian.  
-- **Format nomor seri:** 2 digit tahun + 1 karakter bulan (`1`–`9` atau `O`/`N`/`D`) + 7 digit urutan (**10 karakter**).  
+- **Format nomor seri:** 2 digit tahun + 1 karakter bulan (`1`–`9` atau `O`/`N`/`D`) + 1 digit minggu (`1`–`5`) + 1 digit lini + 5 digit urutan (**10 karakter**).  
 - **Pengguna:** staf di **gudang/truk**; manajer di **kantor** untuk monitoring dan rekap.
 
 ---
