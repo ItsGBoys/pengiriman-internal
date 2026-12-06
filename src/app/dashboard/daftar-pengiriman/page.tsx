@@ -1,63 +1,64 @@
 "use client"
 
-import Link from "next/link"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Search, X } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
-import {
-  formatTanggalPengiriman,
-  PengirimanListRow,
-  StatusBadge,
-  sumDetailJumlah,
-} from "@/components/dashboard/pengiriman-display"
-import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { AppHeader } from "@/components/mobile/app-header"
+import { ShipmentCard } from "@/components/mobile/shipment-card"
+import { formatTanggalPengiriman, sumDetailJumlah } from "@/components/dashboard/pengiriman-display"
+import { periodRange, type Period } from "@/lib/periods"
+import { cn } from "@/lib/utils"
 
 const FETCH_LIMIT = 500
+const SERIAL_MIN = 5
+const SERIAL_LIMIT = 50
 
-type StatusFilter = "all" | "dalam_perjalanan" | "sudah_sampai"
+const LIST_SELECT = `
+  id,
+  tanggal_pengiriman,
+  toko_tujuan,
+  nomor_do,
+  nomor_kendaraan,
+  nama_supir_vendor,
+  detail_pengiriman ( jumlah )
+`
+
+type Row = {
+  id: string
+  tanggal_pengiriman: string
+  toko_tujuan: string | null
+  nomor_do: string | null
+  nomor_kendaraan: string | null
+  nama_supir_vendor: string | null
+  detail_pengiriman: { jumlah: number | null }[] | null
+  hint?: string
+}
+
+type SerialHit = {
+  nomor_seri: string
+  detail_pengiriman: { tipe_mesin: string | null; pengiriman_id: string } | null
+}
+
+const PERIODS: { key: Period; label: string }[] = [
+  { key: "today", label: "Hari ini" },
+  { key: "7d", label: "7 hari" },
+  { key: "month", label: "Bulan ini" },
+  { key: "custom", label: "Pilih tanggal" },
+]
 
 function escapeIlikePattern(s: string) {
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/%/g, "\\%")
-    .replace(/_/g, "\\_")
-    .replace(/,/g, "")
+  return s.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_").replace(/,/g, "")
 }
 
 export default function DaftarPengirimanPage() {
   const [searchInput, setSearchInput] = useState("")
   const [searchDebounced, setSearchDebounced] = useState("")
-  const [dateFrom, setDateFrom] = useState("")
-  const [dateTo, setDateTo] = useState("")
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
-
-  const [rows, setRows] = useState<PengirimanListRow[]>([])
+  const [period, setPeriod] = useState<Period>("7d")
+  const [custom, setCustom] = useState({ from: "", to: "" })
+  const [rows, setRows] = useState<Row[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [updatingId, setUpdatingId] = useState<string | null>(null)
+  const reqId = useRef(0)
 
   useEffect(() => {
     const t = setTimeout(() => setSearchDebounced(searchInput.trim()), 400)
@@ -65,300 +66,185 @@ export default function DaftarPengirimanPage() {
   }, [searchInput])
 
   const fetchRows = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-
-    if (dateFrom && dateTo && dateFrom > dateTo) {
-      setError(
-        'Rentang tanggal tidak valid: "Dari tanggal" harus sebelum atau sama dengan "Sampai tanggal".'
-      )
+    const my = ++reqId.current
+    const range = periodRange(period, new Date(), custom)
+    if (range.from && range.to && range.from > range.to) {
+      setError('Tanggal "dari" harus sebelum atau sama dengan tanggal "sampai".')
+      setRows([])
       setLoading(false)
       return
     }
-
+    setLoading(true)
+    setError(null)
     const supabase = createClient()
 
     let q = supabase
       .from("pengiriman")
-      .select(
-        `
-        id,
-        tanggal_pengiriman,
-        toko_tujuan,
-        nomor_do,
-        nomor_kendaraan,
-        nama_supir_vendor,
-        status,
-        detail_pengiriman ( jumlah )
-      `
-      )
+      .select(LIST_SELECT)
       .order("tanggal_pengiriman", { ascending: false })
       .order("id", { ascending: false })
       .limit(FETCH_LIMIT)
-
-    if (searchDebounced) {
-      const safe = escapeIlikePattern(searchDebounced)
+    const safe = searchDebounced ? escapeIlikePattern(searchDebounced) : ""
+    if (safe) {
       const pattern = `%${safe}%`
       q = q.or(
-        `toko_tujuan.ilike.${pattern},nomor_kendaraan.ilike.${pattern},nama_supir_vendor.ilike.${pattern}`
-        + `,nomor_do.ilike.${pattern}`
+        `toko_tujuan.ilike.${pattern},nomor_kendaraan.ilike.${pattern},nama_supir_vendor.ilike.${pattern},nomor_do.ilike.${pattern}`
       )
     }
+    if (range.from) q = q.gte("tanggal_pengiriman", range.from)
+    if (range.to) q = q.lte("tanggal_pengiriman", range.to)
 
-    if (dateFrom) {
-      q = q.gte("tanggal_pengiriman", dateFrom)
-    }
-    if (dateTo) {
-      q = q.lte("tanggal_pengiriman", dateTo)
-    }
-    if (statusFilter !== "all") {
-      q = q.eq("status", statusFilter)
-    }
+    // Cari nomor seri: tidak dibatasi periode, karena dipakai untuk melacak satu unit.
+    const serialPromise =
+      safe.length >= SERIAL_MIN
+        ? supabase
+            .from("nomor_seri")
+            .select("nomor_seri, detail_pengiriman ( tipe_mesin, pengiriman_id )")
+            .ilike("nomor_seri", `%${safe}%`)
+            .limit(SERIAL_LIMIT)
+        : null
 
-    const { data, error: qErr } = await q
-
-    setLoading(false)
-    if (qErr) {
-      setError(qErr.message)
+    const [textRes, serialRes] = await Promise.all([q, serialPromise])
+    if (my !== reqId.current) return
+    if (textRes.error) {
+      setError(textRes.error.message)
+      setLoading(false)
       return
     }
-    setRows((data ?? []) as PengirimanListRow[])
-  }, [searchDebounced, dateFrom, dateTo, statusFilter])
+
+    let serialRows: Row[] = []
+    if (serialRes && !serialRes.error) {
+      const hits = (serialRes.data ?? []) as unknown as SerialHit[]
+      const hintById = new Map<string, string>()
+      for (const h of hits) {
+        const pid = h.detail_pengiriman?.pengiriman_id
+        if (pid && !hintById.has(pid)) {
+          hintById.set(pid, `No. seri ${h.nomor_seri} · ${h.detail_pengiriman?.tipe_mesin ?? "—"}`)
+        }
+      }
+      if (hintById.size) {
+        const { data, error: pErr } = await supabase
+          .from("pengiriman")
+          .select(LIST_SELECT)
+          .in("id", Array.from(hintById.keys()))
+          .order("tanggal_pengiriman", { ascending: false })
+        if (my !== reqId.current) return
+        if (!pErr) {
+          serialRows = ((data ?? []) as Row[]).map((r) => ({ ...r, hint: hintById.get(r.id) }))
+        }
+      }
+    }
+
+    const seen = new Set(serialRows.map((r) => r.id))
+    const merged = [...serialRows, ...((textRes.data ?? []) as Row[]).filter((r) => !seen.has(r.id))]
+    setRows(merged)
+    setLoading(false)
+  }, [searchDebounced, period, custom])
 
   useEffect(() => {
     void fetchRows()
   }, [fetchRows])
 
-  async function markSudahSampai(id: string) {
-    setUpdatingId(id)
-    setError(null)
-    const supabase = createClient()
-    const { error: uErr } = await supabase
-      .from("pengiriman")
-      .update({ status: "sudah_sampai" })
-      .eq("id", id)
-      .eq("status", "dalam_perjalanan")
-
-    setUpdatingId(null)
-    if (uErr) {
-      setError(uErr.message)
-      return
-    }
-    void fetchRows()
-  }
-
-  function resetFilters() {
-    setSearchInput("")
-    setSearchDebounced("")
-    setDateFrom("")
-    setDateTo("")
-    setStatusFilter("all")
-  }
+  const totalUnit = useMemo(() => rows.reduce((a, r) => a + sumDetailJumlah(r), 0), [rows])
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Daftar pengiriman
-        </h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Cari, filter, ubah status, atau buka rincian per pengiriman.
-        </p>
-      </div>
-
-      {error ? (
-        <Card className="border-destructive/40 bg-destructive/5">
-          <CardContent className="text-destructive pt-6 text-sm" role="alert">
-            {error}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Filter &amp; pencarian</CardTitle>
-          <CardDescription>
-            Maks. {FETCH_LIMIT} baris terbaru sesuai filter. Tanggal memakai
-            kolom tanggal_pengiriman.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-2 sm:col-span-2 lg:col-span-2">
-              <Label htmlFor="search">Cari toko, DO, kendaraan, atau supir/vendor</Label>
-              <Input
-                id="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Ketik lalu tunggu sebentar…"
-                className="h-10"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="dari">Dari tanggal</Label>
-              <Input
-                id="dari"
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="h-10"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="sampai">Sampai tanggal</Label>
-              <Input
-                id="sampai"
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="h-10"
-              />
-            </div>
-          </div>
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-            <div className="space-y-2 sm:min-w-[200px]">
-              <Label>Status</Label>
-              <Select
-                value={statusFilter}
-                onValueChange={(v) => setStatusFilter(v as StatusFilter)}
-              >
-                <SelectTrigger className="h-10 w-full sm:w-[220px]">
-                  <SelectValue placeholder="Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Semua</SelectItem>
-                  <SelectItem value="dalam_perjalanan">
-                    Dalam perjalanan
-                  </SelectItem>
-                  <SelectItem value="sudah_sampai">Sudah sampai</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <Button
+    <>
+      <AppHeader title="Pengiriman" subtitle="Cari toko, DO, kendaraan, supir, atau nomor seri">
+        <label className="flex h-11 items-center gap-2 rounded-xl bg-white px-3 text-slate-900">
+          <Search className="size-4 shrink-0 text-slate-400" />
+          <input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value.toUpperCase())}
+            autoCapitalize="characters"
+            autoComplete="off"
+            enterKeyHint="search"
+            placeholder="CARI…"
+            aria-label="Cari pengiriman"
+            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-slate-400"
+          />
+          {searchInput ? (
+            <button
               type="button"
-              variant="outline"
-              className="h-10 w-full sm:w-auto"
-              onClick={resetFilters}
+              onClick={() => setSearchInput("")}
+              aria-label="Hapus pencarian"
+              className="grid size-7 place-items-center rounded-lg text-slate-400 active:bg-slate-100"
             >
-              Reset filter
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+              <X className="size-4" />
+            </button>
+          ) : null}
+        </label>
+      </AppHeader>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Data</CardTitle>
-          <CardDescription>
-            {loading ? "Memuat…" : `${rows.length} baris`}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="px-0 sm:px-6">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Tanggal</TableHead>
-                <TableHead className="min-w-[120px]">Toko tujuan</TableHead>
-                <TableHead>Nomor DO</TableHead>
-                <TableHead>Nomor kendaraan</TableHead>
-                <TableHead>Supir/Vendor</TableHead>
-                <TableHead className="text-right">Total unit</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Aksi</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={7}
-                    className="text-muted-foreground h-24 text-center"
-                  >
-                    Memuat…
-                  </TableCell>
-                </TableRow>
-              ) : rows.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={7}
-                    className="text-muted-foreground h-24 text-center"
-                  >
-                    Tidak ada data yang cocok dengan filter.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                rows.map((row) => {
-                  const busy = updatingId === row.id
-                  const canMark =
-                    row.status === "dalam_perjalanan" && !busy
-                  return (
-                    <TableRow key={row.id}>
-                      <TableCell className="whitespace-nowrap">
-                        {formatTanggalPengiriman(row.tanggal_pengiriman)}
-                      </TableCell>
-                      <TableCell className="max-w-[180px] truncate font-medium">
-                        {row.toko_tujuan ?? "—"}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {row.nomor_do ?? "—"}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {row.nomor_kendaraan ?? "—"}
-                      </TableCell>
-                      <TableCell className="max-w-[180px] truncate">
-                        {row.nama_supir_vendor ?? "—"}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {sumDetailJumlah(row)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
-                          <StatusBadge
-                            status={row.status}
-                            title={
-                              canMark
-                                ? "Klik untuk tandai sudah sampai"
-                                : undefined
-                            }
-                            onClick={
-                              canMark
-                                ? () => {
-                                    void markSudahSampai(row.id)
-                                  }
-                                : undefined
-                            }
-                          />
-                          {row.status === "dalam_perjalanan" ? (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              className="h-8 w-full shrink-0 sm:w-auto"
-                              disabled={busy}
-                              onClick={() => void markSudahSampai(row.id)}
-                            >
-                              {busy ? "…" : "Tandai sampai"}
-                            </Button>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button variant="outline" size="sm" className="h-8" asChild>
-                          <Link
-                            href={`/dashboard/daftar-pengiriman/${row.id}`}
-                          >
-                            Detail
-                          </Link>
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })
+      <div className="space-y-3 px-3 py-3">
+        <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5">
+          {PERIODS.map((p) => (
+            <button
+              key={p.key}
+              type="button"
+              aria-pressed={period === p.key}
+              onClick={() => setPeriod(p.key)}
+              className={cn(
+                "h-9 shrink-0 rounded-full px-3.5 text-sm font-semibold",
+                period === p.key
+                  ? "bg-primary text-white"
+                  : "bg-white text-slate-600 shadow-[0_1px_3px_rgba(15,23,42,.08)]"
               )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-    </div>
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {period === "custom" ? (
+          <div className="grid grid-cols-2 gap-2">
+            {(["from", "to"] as const).map((k) => (
+              <label key={k} className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-600">
+                  {k === "from" ? "Dari" : "Sampai"}
+                </span>
+                <input
+                  type="date"
+                  value={custom[k]}
+                  onChange={(e) => setCustom((c) => ({ ...c, [k]: e.target.value }))}
+                  className="h-11 w-full rounded-xl border border-[#d5dbe5] bg-white px-3 text-base outline-none focus:border-[#35548a]"
+                />
+              </label>
+            ))}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            {error}
+          </div>
+        ) : null}
+
+        <p className="text-xs font-semibold text-slate-500">
+          {loading ? "Memuat…" : `${rows.length} pengiriman · ${totalUnit} unit`}
+          {!loading && rows.length >= FETCH_LIMIT ? ` (dibatasi ${FETCH_LIMIT} terbaru)` : ""}
+        </p>
+
+        {!loading && rows.length === 0 && !error ? (
+          <p className="rounded-2xl border-2 border-dashed border-[#d5dbe5] py-8 text-center text-sm text-slate-500">
+            Tidak ada pengiriman yang cocok.
+          </p>
+        ) : (
+          <div className={cn("space-y-2", loading && "opacity-60")}>
+            {rows.map((r) => (
+              <ShipmentCard
+                key={r.id}
+                href={`/dashboard/daftar-pengiriman/${r.id}`}
+                toko={r.toko_tujuan ?? "—"}
+                meta={[r.nomor_do, r.nomor_kendaraan, formatTanggalPengiriman(r.tanggal_pengiriman)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                units={sumDetailJumlah(r)}
+                hint={r.hint}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   )
 }
