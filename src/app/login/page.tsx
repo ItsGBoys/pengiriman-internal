@@ -2,16 +2,9 @@
 
 import { Suspense, useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
+import { Truck } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
@@ -149,63 +142,64 @@ function LoginForm() {
   }
 
   return (
-    <div className="flex min-h-svh w-full items-center justify-center bg-gradient-to-b from-background to-muted/40 p-4 sm:p-6">
-      <Card className="w-full max-w-[420px] border-border/80 shadow-md">
-        <CardHeader className="space-y-1 text-center sm:text-left">
-          <CardTitle className="text-xl sm:text-2xl">Masuk</CardTitle>
-          <CardDescription className="text-pretty">
-            Masukkan email dan kata sandi untuk mengakses sistem pengiriman
-            internal.
-          </CardDescription>
-        </CardHeader>
-        <form onSubmit={handleSubmit} className="contents">
-          <CardContent className="space-y-4">
-            {error ? (
-              <div
-                className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-                role="alert"
-              >
-                {error}
-              </div>
-            ) : null}
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                placeholder="nama@perusahaan.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                disabled={loading}
-                className="h-10"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">Kata sandi</Label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={loading}
-                className="h-10"
-              />
-            </div>
-          </CardContent>
-          <CardFooter className="flex flex-col gap-3 pt-2">
-            <Button type="submit" className="h-10 w-full" disabled={loading}>
-              {loading ? "Memproses…" : "Masuk"}
-            </Button>
-          </CardFooter>
-        </form>
-      </Card>
+    <div className="flex min-h-[100dvh] w-full flex-col bg-background">
+      <div className="rounded-b-[28px] bg-primary px-6 pb-16 pt-[max(env(safe-area-inset-top),48px)] text-white">
+        <div className="mx-auto w-full max-w-sm">
+          <div className="grid size-12 place-items-center rounded-2xl bg-white/10">
+            <Truck className="size-6" />
+          </div>
+          <h1 className="mt-4 text-2xl font-extrabold">Pengiriman Internal</h1>
+          <p className="mt-1 text-sm text-white/70">Masuk untuk mencatat atau memantau pengiriman.</p>
+        </div>
+      </div>
+      <form
+        onSubmit={handleSubmit}
+        className="mx-auto -mt-10 w-[calc(100%-2rem)] max-w-sm space-y-4 rounded-2xl bg-white p-5 shadow-[0_4px_14px_rgba(15,23,42,.06)]"
+      >
+        {error ? (
+          <div
+            className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            role="alert"
+          >
+            {error}
+          </div>
+        ) : null}
+        <div className="space-y-1.5">
+          <Label htmlFor="email">Email</Label>
+          <Input
+            id="email"
+            name="email"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            required
+            placeholder="nama@perusahaan.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            disabled={loading}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="password">Kata sandi</Label>
+          <Input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            autoCapitalize="none"
+            required
+            placeholder="••••••••"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={loading}
+          />
+        </div>
+        <Button type="submit" size="lg" className="w-full" disabled={loading}>
+          {loading ? "Memproses…" : "Masuk"}
+        </Button>
+      </form>
     </div>
   )
 }
@@ -214,7 +208,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-svh w-full items-center justify-center bg-muted/30 p-4 text-sm text-muted-foreground">
+        <div className="flex min-h-[100dvh] w-full items-center justify-center bg-background p-4 text-sm text-muted-foreground">
           Memuat…
         </div>
       }

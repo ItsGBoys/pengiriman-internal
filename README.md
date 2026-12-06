@@ -82,30 +82,36 @@ Sistem dirancang sebagai **aplikasi web** berbasis **Next.js 14 (App Router)**. 
 - Tabel **`profiles`** menyimpan **`role`**: `staff` atau `manager`.  
 - **Middleware** Next.js (`src/middleware.ts`): rute `/input` hanya untuk **staf**; rute `/dashboard` dan anaknya hanya untuk **manajer**. Pengguna tanpa profil atau peran tidak valid diarahkan ke halaman login atau root.
 
-### 3.2 Modul input pengiriman
+### 3.2 Modul input pengiriman (tampilan HP)
 
-- Form multi-baris: **toko tujuan**, **nomor kendaraan**, **catatan**, serta **beberapa tipe mesin** dengan daftar nomor seri per tipe.  
-- Penyimpanan melalui **RPC** `submit_pengiriman_staff` agar header, detail, dan nomor seri tersimpan dalam **satu transaksi**.
+- Satu layar setinggi layar HP: header, info pengiriman (toko, DO, kendaraan, supir, catatan opsional), lalu daftar **tipe barang** — hanya daftar tipe yang bisa di-scroll; tombol **Simpan pengiriman** selalu terlihat di bawah.
+- Info yang sudah lengkap bisa dilipat menjadi satu baris ringkasan.
+- Form dimulai tanpa tipe; **+ Tipe** membuka daftar tipe (Front load / Top load). Tiap tipe punya target opsional (mis. `18/20` + bar progres) dan daftar nomor seri dengan nomor terbaru di atas dan disorot.
+- Semua kolom teks otomatis HURUF BESAR (kecuali email dan kata sandi di halaman login).
+- Penyimpanan melalui **RPC** `submit_pengiriman_staff` agar header, detail, dan nomor seri tersimpan dalam **satu transaksi**. Bila gagal (mis. sinyal hilang), data dibackup di perangkat dan bisa **Kirim ulang**.
 
 ### 3.3 Sistem scan barcode
 
-- Modul pemindaian (`src/components/input/BarcodeScanner.tsx`) memakai **html5-qrcode** untuk membaca barcode dari **seluruh frame** kamera belakang (tanpa kotak bidik).  
-- Teks hasil baca divalidasi ketat terhadap format nomor seri Panasonic (10 karakter: tahun, bulan, minggu, lini, urutan); hanya kandidat yang valid yang masuk daftar.  
-- Dukungan **multi-scan** per sesi dengan ringkasan daftar dan tombol selesai (selaras dengan alur bisnis satu kendaraan banyak unit).
+- Dua mode, dipilih lewat pengalih **Kamera / Alat** di header (diingat per perangkat):
+  - **Kamera** — layar penuh (`src/components/input/BarcodeScanner.tsx`, **html5-qrcode**), membaca dari **seluruh frame** kamera belakang; bingkai bidik hanya panduan visual. Banyak nomor per sesi, lalu **Selesai · masukkan N**. Tombol senter muncul bila kamera mendukung.
+  - **Alat scan** — alat scan eksternal (Bluetooth/USB) yang bekerja seperti keyboard. Nomor masuk ke tipe yang sedang menjadi **tujuan scan**; keyboard HP tidak muncul. Tembakan alat (ketikan sangat cepat diakhiri Enter) juga terdeteksi otomatis dan memindah mode ke Alat scan.
+- Semua jalur (kamera, alat, ketik manual) memakai validasi yang sama: format nomor seri Panasonic (10 karakter: tahun, bulan, minggu, lini, urutan) dan tolak duplikat dalam satu pengiriman. Tiap scan memberi getar + bunyi beep (bunyi berbeda bila ditolak).
 
 ### 3.4 Dasbor realtime manajer
 
-- Halaman **`/dashboard`**: ringkasan pengiriman terbaru dan statistik **hari ini** (jumlah pengiriman, total unit, jumlah toko).  
-- **Supabase Realtime**: kanal `dashboard-pengiriman` memicu **refresh** data saat ada perubahan pada tabel terkait (implementasi di `src/app/dashboard/page.tsx`).
+- Navigasi manajer: menu bawah di HP (Dashboard · Pengiriman · Rekap), sidebar di layar lebar.
+- Halaman **`/dashboard`**: angka **hari ini** (pengiriman, unit, toko), unit per tipe hari ini, dan daftar pengiriman hari ini.
+- **Supabase Realtime**: kanal `dashboard-pengiriman` memicu **refresh** saat ada perubahan (lencana **Live**).
 
 ### 3.5 Manajemen data pengiriman
 
-- **`/dashboard/daftar-pengiriman`**: daftar rekaman pengiriman.  
-- **`/dashboard/daftar-pengiriman/[id]`**: detail per pengiriman (untuk traceability).
+- **`/dashboard/daftar-pengiriman`**: cari toko, DO, kendaraan, supir, atau **nomor seri** (≥ 5 karakter), filter periode Hari ini / 7 hari / Bulan ini / Pilih tanggal.
+- **`/dashboard/daftar-pengiriman/[id]`**: detail per pengiriman, nomor seri per tipe, dan pencarian nomor seri di dalam pengiriman (traceability).
+- Status pengiriman tidak ditampilkan di UI manajer (kolom database tidak diubah).
 
 ### 3.6 Rekap & analitik
 
-- **`/dashboard/rekap`**: agregasi menurut rentang waktu, **grafik** (batang, garis, pai) memakai **Recharts**, serta **ekspor PDF** (jsPDF) dan **Excel** (SheetJS / xlsx).
+- **`/dashboard/rekap`**: pilih bulan/tahun dan rentang tanggal opsional; grafik unit per hari dan tren mingguan (**Recharts**), Top 5 toko, tabel Harian/Mingguan, serta tombol **Export** ke **Excel** (SheetJS / xlsx) dan **PDF** (jsPDF).
 
 ---
 
@@ -173,10 +179,10 @@ profiles.id → auth.users
 
 ### 5.2 Input pengiriman & scan barcode
 
-1. Staf mengisi metadata pengiriman dan menambah baris per **tipe mesin**.  
-2. Nomor seri dapat dimasukkan manual atau melalui **scan** (kamera + html5-qrcode).  
-3. Aplikasi memvalidasi format dan duplikasi lintas baris sebelum kirim.  
-4. Konfirmasi simpan memanggil RPC **`submit_pengiriman_staff`**; sukses mengosongkan form dan menampilkan pesan.
+1. Staf mengisi info pengiriman dan menambah **tipe mesin** lewat **+ Tipe**.  
+2. Nomor seri masuk lewat **kamera**, **alat scan eksternal**, atau ketik manual.  
+3. Aplikasi memvalidasi format, duplikasi lintas tipe, dan target per tipe pada setiap scan.  
+4. **Simpan pengiriman** → ringkasan untuk dicek → **Ya, simpan** memanggil RPC **`submit_pengiriman_staff`** → layar "Pengiriman tersimpan" dengan tombol **Input pengiriman baru**.
 
 ### 5.3 Monitoring manajer
 
@@ -259,6 +265,12 @@ npm run dev
 ```
 
 Buka `http://localhost:3000`. Akses kamera untuk pemindaian memerlukan HTTPS atau `localhost`.
+
+Tes unit (validasi nomor seri, logika form, deteksi alat scan, periode, agregasi rekap):
+
+```bash
+npm test
+```
 
 ### 7.6 Deployment ke Vercel
 

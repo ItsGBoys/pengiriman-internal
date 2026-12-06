@@ -95,3 +95,17 @@ export function filterByRange(
     return k >= fromYmd && k <= toYmd
   })
 }
+
+/** Total unit per tipe mesin, urut terbanyak dulu. */
+export function unitsPerType(
+  rows: { detail_pengiriman: { tipe_mesin: string | null; jumlah: number | null }[] | null }[]
+): { kode: string; units: number }[] {
+  const map = new Map<string, number>()
+  for (const r of rows) {
+    for (const d of r.detail_pengiriman ?? []) {
+      const kode = d.tipe_mesin?.trim() || "—"
+      map.set(kode, (map.get(kode) ?? 0) + (Number(d.jumlah) || 0))
+    }
+  }
+  return Array.from(map, ([kode, units]) => ({ kode, units })).sort((a, b) => b.units - a.units)
+}

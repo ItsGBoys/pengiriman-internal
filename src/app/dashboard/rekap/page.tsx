@@ -7,44 +7,19 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
-  Legend,
   Line,
   LineChart,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts"
+import { Download, FileSpreadsheet, FileText, Gauge, Package, Store, Truck } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { AppHeader } from "@/components/mobile/app-header"
+import { BottomSheet } from "@/components/mobile/bottom-sheet"
+import { StatTile } from "@/components/mobile/stat-tile"
+import { cn } from "@/lib/utils"
 import {
   filterByRange,
   lastDayOfMonth,
@@ -56,14 +31,12 @@ import {
   toYmd,
   weekChunkInMonth,
 } from "@/lib/rekap-aggregates"
-import { Download, FileSpreadsheet } from "lucide-react"
 
 const FETCH_LIMIT = 8000
 
-const PIE_COLORS = ["#171717", "#16a34a", "#ca8a04", "#7c3aed", "#0284c7"]
-
-const BAR_FILL = "#171717"
-const LINE_STROKE = "#0284c7"
+const ACCENT = "#35548a"
+const GRID = "#e3e8ef"
+const AXIS_TICK = { fontSize: 11, fill: "#64748b" }
 
 function ymdBoundsForMonth(year: number, month: number) {
   const start = toYmd(new Date(year, month - 1, 1))
@@ -85,6 +58,8 @@ export default function RekapPage() {
   const [rows, setRows] = useState<PengirimanAggRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [tableTab, setTableTab] = useState<"harian" | "mingguan">("harian")
 
   const { start: monthStart, end: monthEnd } = useMemo(
     () => ymdBoundsForMonth(year, month),
@@ -208,7 +183,7 @@ export default function RekapPage() {
       }))
   }, [windowRows])
 
-  const pieData = useMemo(() => {
+  const topToko = useMemo(() => {
     const m = new Map<string, number>()
     for (const r of monthRowsFiltered) {
       const t = r.toko_tujuan?.trim() || "(Tanpa nama)"
@@ -450,372 +425,309 @@ export default function RekapPage() {
     doc.save(`rekap-ringkasan-${year}-${String(month).padStart(2, "0")}.pdf`)
   }
 
+  const noData = loading || monthRowsFiltered.length === 0
+  const maxToko = topToko[0]?.value || 1
+  const selectCls =
+    "h-11 w-full rounded-xl border border-[#d5dbe5] bg-white px-3 text-base font-semibold text-slate-900 outline-none focus:border-[#35548a]"
+  const dateCls =
+    "h-11 w-full rounded-xl border border-[#d5dbe5] bg-white px-3 text-base outline-none focus:border-[#35548a]"
+  const card = "rounded-2xl bg-white p-3.5 shadow-[0_4px_14px_rgba(15,23,42,.06)]"
+
+  const tableRows =
+    tableTab === "harian"
+      ? rekapHarian.map((r) => ({
+          key: r.tanggal,
+          periode: new Date(`${r.tanggal}T12:00:00`).toLocaleDateString("id-ID", {
+            weekday: "short",
+            day: "numeric",
+            month: "short",
+          }),
+          trip: r.jumlahTrip,
+          unit: r.totalUnit,
+          toko: r.tokoDilayani,
+        }))
+      : rekapMingguan.map((r) => ({
+          key: String(r.minggu),
+          periode: `Minggu ${r.minggu}`,
+          trip: r.jumlahTrip,
+          unit: r.totalUnit,
+          toko: r.tokoUnik,
+        }))
+
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Rekap &amp; chart
-          </h1>
-          <p className="text-muted-foreground mt-1 text-sm">
-            Ringkasan bulanan, grafik, dan ekspor data.
+    <>
+      <AppHeader
+        title="Rekap"
+        subtitle={`${monthNameId(month)} ${year}`}
+        right={
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            className="flex h-10 items-center gap-1.5 rounded-xl bg-white/10 px-3 text-sm font-semibold text-white active:bg-white/20"
+          >
+            <Download className="size-4" />
+            Export
+          </button>
+        }
+      />
+
+      <div className="space-y-3 px-3 py-3">
+        <section className={card}>
+          <div className="grid grid-cols-[1fr_110px] gap-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-slate-600">Bulan</span>
+              <select
+                value={month}
+                onChange={(e) => setMonth(Number(e.target.value))}
+                className={selectCls}
+              >
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                  <option key={m} value={m}>
+                    {monthNameId(m)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-slate-600">Tahun</span>
+              <select value={year} onChange={(e) => setYear(Number(e.target.value))} className={selectCls}>
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">Rentang tanggal (opsional)</span>
+            {dateFrom || dateTo ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFrom("")
+                  setDateTo("")
+                }}
+                className="text-xs font-semibold text-[#35548a]"
+              >
+                Hapus rentang
+              </button>
+            ) : null}
+          </div>
+          <div className="mt-1 grid grid-cols-2 gap-2">
+            <input
+              type="date"
+              aria-label="Dari tanggal"
+              value={dateFrom}
+              min={monthStart}
+              max={monthEnd}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className={dateCls}
+            />
+            <input
+              type="date"
+              aria-label="Sampai tanggal"
+              value={dateTo}
+              min={monthStart}
+              max={monthEnd}
+              onChange={(e) => setDateTo(e.target.value)}
+              className={dateCls}
+            />
+          </div>
+        </section>
+
+        {truncated ? (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Data dibatasi {FETCH_LIMIT} baris. Persempit rentang jika angka terlihat tidak lengkap.
           </p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1.5">
-              <Label className="text-xs">Bulan</Label>
-              <Select
-                value={String(month)}
-                onValueChange={(v) => setMonth(Number(v))}
-              >
-                <SelectTrigger className="h-9 w-[140px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                    <SelectItem key={m} value={String(m)}>
-                      {monthNameId(m)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">Tahun</Label>
-              <Select
-                value={String(year)}
-                onValueChange={(v) => setYear(Number(v))}
-              >
-                <SelectTrigger className="h-9 w-[100px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {yearOptions.map((y) => (
-                    <SelectItem key={y} value={String(y)}>
-                      {y}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="date-from" className="text-xs">Dari tanggal</Label>
-              <Input
-                id="date-from"
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="h-9 w-[160px]"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="date-to" className="text-xs">Sampai tanggal</Label>
-              <Input
-                id="date-to"
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="h-9 w-[160px]"
-              />
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={exportExcel}
-              disabled={loading || monthRowsFiltered.length === 0}
-            >
-              <FileSpreadsheet className="size-4" aria-hidden />
-              Export Excel
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={exportPdf}
-              disabled={loading || monthRowsFiltered.length === 0}
-            >
-              <Download className="size-4" aria-hidden />
-              Export PDF
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {truncated ? (
-        <Card className="border-amber-300/60 bg-amber-50/50 dark:bg-amber-950/20">
-          <CardContent className="text-amber-950 dark:text-amber-100 pt-6 text-sm">
-            Data dibatasi {FETCH_LIMIT} baris. Persempit rentang atau tambah
-            filter di Supabase jika angka terlihat tidak lengkap.
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {error ? (
-        <Card className="border-destructive/40 bg-destructive/5">
-          <CardContent className="text-destructive pt-6 text-sm">
+        ) : null}
+        {error ? (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
             {error}
-          </CardContent>
-        </Card>
-      ) : null}
+          </p>
+        ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Total pengiriman (bulan ini)</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {loading ? "…" : summary.totalPengiriman}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Total unit dikirim</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {loading ? "…" : summary.totalUnit}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Toko dilayani</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {loading ? "…" : summary.totalToko}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Rata-rata unit / pengiriman</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
-              {loading ? "…" : summary.avg}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-      </div>
+        <div className="grid grid-cols-2 gap-2">
+          <StatTile label="Pengiriman" value={loading ? "…" : summary.totalPengiriman} icon={Truck} />
+          <StatTile label="Unit dikirim" value={loading ? "…" : summary.totalUnit} icon={Package} />
+          <StatTile label="Toko dilayani" value={loading ? "…" : summary.totalToko} icon={Store} />
+          <StatTile label="Rata-rata unit/kirim" value={loading ? "…" : summary.avg} icon={Gauge} />
+        </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="text-lg">Unit per hari</CardTitle>
-            <CardDescription>
-              Bulan {monthNameId(month)} {year} (jumlah unit).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="h-[300px] w-full pl-0">
+        <section className={card}>
+          <h2 className="text-sm font-bold text-slate-900">Unit per hari</h2>
+          <p className="text-xs text-slate-500">
+            {monthNameId(month)} {year}
+          </p>
+          <div className="mt-2 h-[180px] w-full">
             {loading ? (
-              <p className="text-muted-foreground text-sm">Memuat…</p>
+              <p className="text-sm text-slate-500">Memuat…</p>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={barData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                  <Tooltip contentStyle={{ borderRadius: 8 }} />
-                  <Bar dataKey="unit" name="Unit" fill={BAR_FILL} radius={[4, 4, 0, 0]} />
+              <ResponsiveContainer width="100%" height={180}>
+                <BarChart data={barData} margin={{ top: 6, right: 4, left: -24, bottom: 0 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis dataKey="label" tick={AXIS_TICK} interval="preserveStartEnd" tickLine={false} axisLine={false} />
+                  <YAxis tick={AXIS_TICK} allowDecimals={false} tickLine={false} axisLine={false} />
+                  <Tooltip
+                    cursor={{ fill: "#e3e9f3" }}
+                    contentStyle={{ borderRadius: 12, border: "none", boxShadow: "0 4px 14px rgba(15,23,42,.12)" }}
+                    labelFormatter={(l) => `Tanggal ${l}`}
+                  />
+                  <Bar dataKey="unit" name="Unit" fill={ACCENT} radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Trend pengiriman per minggu</CardTitle>
-            <CardDescription>
-              3 bulan terakhir hingga akhir bulan terpilih (jumlah trip per
-              minggu, mulai Senin).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="h-[280px] w-full">
+        <section className={card}>
+          <h2 className="text-sm font-bold text-slate-900">Tren pengiriman per minggu</h2>
+          <p className="text-xs text-slate-500">3 bulan terakhir, jumlah trip per minggu (mulai Senin)</p>
+          <div className="mt-2 h-[180px] w-full">
             {loading ? (
-              <p className="text-muted-foreground text-sm">Memuat…</p>
+              <p className="text-sm text-slate-500">Memuat…</p>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={lineData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                  <XAxis dataKey="weekLabel" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                  <Tooltip />
-                  <Line
-                    type="monotone"
-                    dataKey="pengiriman"
-                    name="Trip"
-                    stroke={LINE_STROKE}
-                    strokeWidth={2}
-                    dot={{ r: 3 }}
-                  />
+              <ResponsiveContainer width="100%" height={180}>
+                <LineChart data={lineData} margin={{ top: 6, right: 8, left: -24, bottom: 0 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis dataKey="weekLabel" tick={AXIS_TICK} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+                  <YAxis tick={AXIS_TICK} allowDecimals={false} tickLine={false} axisLine={false} />
+                  <Tooltip contentStyle={{ borderRadius: 12, border: "none", boxShadow: "0 4px 14px rgba(15,23,42,.12)" }} />
+                  <Line type="monotone" dataKey="pengiriman" name="Trip" stroke={ACCENT} strokeWidth={2.5} dot={{ r: 3, fill: ACCENT }} />
                 </LineChart>
               </ResponsiveContainer>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Top 5 toko</CardTitle>
-            <CardDescription>
-              Distribusi jumlah trip per toko (bulan ini).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="h-[280px] w-full">
-            {loading ? (
-              <p className="text-muted-foreground text-sm">Memuat…</p>
-            ) : pieData.length === 0 ? (
-              <p className="text-muted-foreground text-sm">Tidak ada data.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={90}
-                    label={(props) => {
-                      const n = String(props.name ?? "")
-                      const pct = Number(props.percent ?? 0)
-                      return `${n.slice(0, 12)}${n.length > 12 ? "…" : ""} ${(pct * 100).toFixed(0)}%`
-                    }}
-                  >
-                    {pieData.map((_, i) => (
-                      <Cell
-                        key={i}
-                        fill={PIE_COLORS[i % PIE_COLORS.length]}
-                      />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
-                </PieChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
+        <section className={card}>
+          <h2 className="text-sm font-bold text-slate-900">Top 5 toko</h2>
+          <p className="text-xs text-slate-500">Jumlah pengiriman per toko</p>
+          {loading ? (
+            <p className="py-3 text-sm text-slate-500">Memuat…</p>
+          ) : topToko.length === 0 ? (
+            <p className="py-3 text-sm text-slate-500">Tidak ada data.</p>
+          ) : (
+            <ul className="mt-2.5 space-y-2.5">
+              {topToko.map((t) => (
+                <li key={t.name}>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-semibold text-slate-700">{t.name}</span>
+                    <span className="shrink-0 font-bold tabular-nums text-slate-900">{t.value} trip</span>
+                  </div>
+                  <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-[#35548a]"
+                      style={{ width: `${Math.max(4, (t.value / maxToko) * 100)}%` }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className={card}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900">Tabel rekap</h2>
+            <div role="tablist" className="flex rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+              {(["harian", "mingguan"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tableTab === t}
+                  onClick={() => setTableTab(t)}
+                  className={cn(
+                    "h-8 rounded-lg px-3 capitalize",
+                    tableTab === t ? "bg-white text-[#24395c] shadow-sm" : "text-slate-500"
+                  )}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-2.5 grid grid-cols-[1fr_44px_52px_44px] gap-x-2 border-b border-slate-100 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <span>Periode</span>
+            <span className="text-right">Trip</span>
+            <span className="text-right">Unit</span>
+            <span className="text-right">Toko</span>
+          </div>
+          {loading ? (
+            <p className="py-3 text-sm text-slate-500">Memuat…</p>
+          ) : tableRows.length === 0 ? (
+            <p className="py-3 text-sm text-slate-500">Tidak ada data.</p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {tableRows.map((r) => (
+                <li
+                  key={r.key}
+                  className="grid grid-cols-[1fr_44px_52px_44px] gap-x-2 py-2 text-sm tabular-nums"
+                >
+                  <span className="truncate font-medium text-slate-700">{r.periode}</span>
+                  <span className="text-right text-slate-700">{r.trip}</span>
+                  <span className="text-right font-bold text-slate-900">{r.unit}</span>
+                  <span className="text-right text-slate-700">{r.toko}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {tableTab === "mingguan" && (dateFrom || dateTo) ? (
+            <p className="mt-2 text-xs text-slate-500">Mingguan selalu memakai satu bulan penuh.</p>
+          ) : null}
+        </section>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Tabel rekap</CardTitle>
-          <CardDescription>
-            Agregasi untuk bulan {monthNameId(month)} {year}.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Tabs defaultValue="harian">
-            <TabsList className="mb-4">
-              <TabsTrigger value="harian">Rekap harian</TabsTrigger>
-              <TabsTrigger value="mingguan">Rekap mingguan</TabsTrigger>
-            </TabsList>
-            <TabsContent value="harian">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Tanggal</TableHead>
-                    <TableHead className="text-right">Jumlah trip</TableHead>
-                    <TableHead className="text-right">Total unit</TableHead>
-                    <TableHead className="text-right">Toko dilayani</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {loading ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="text-center">
-                        Memuat…
-                      </TableCell>
-                    </TableRow>
-                  ) : rekapHarian.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="text-center">
-                        Tidak ada data.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    rekapHarian.map((r) => (
-                      <TableRow key={r.tanggal}>
-                        <TableCell>
-                          {new Date(`${r.tanggal}T12:00:00`).toLocaleDateString(
-                            "id-ID",
-                            {
-                              weekday: "short",
-                              day: "numeric",
-                              month: "short",
-                              year: "numeric",
-                            }
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {r.jumlahTrip}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {r.totalUnit}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {r.tokoDilayani}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </TabsContent>
-            <TabsContent value="mingguan">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Minggu ke-</TableHead>
-                    <TableHead className="text-right">Jumlah trip</TableHead>
-                    <TableHead className="text-right">Total unit</TableHead>
-                    <TableHead className="text-right">Toko unik</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {loading ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="text-center">
-                        Memuat…
-                      </TableCell>
-                    </TableRow>
-                  ) : rekapMingguan.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="text-center">
-                        Tidak ada data.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    rekapMingguan.map((r) => (
-                      <TableRow key={r.minggu}>
-                        <TableCell>
-                          {r.minggu}{" "}
-                          <span className="text-muted-foreground text-xs">
-                            (hari {r.minggu === 1 ? "1–7" : r.minggu === 2 ? "8–14" : r.minggu === 3 ? "15–21" : r.minggu === 4 ? "22–28" : "29–31"}
-                            )
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {r.jumlahTrip}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {r.totalUnit}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {r.tokoUnik}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
-    </div>
+      <BottomSheet
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        title="Export rekap"
+        description={`${monthNameId(month)} ${year}${dateFrom || dateTo ? " · rentang tanggal terpilih" : ""}`}
+      >
+        <div className="space-y-2">
+          {(
+            [
+              {
+                key: "xlsx",
+                icon: FileSpreadsheet,
+                title: "Excel (.xlsx)",
+                desc: "Lengkap dengan nomor seri. Satu sheet per tanggal, atau satu sheet REKAP bila rentang dipilih.",
+                run: exportExcel,
+              },
+              {
+                key: "pdf",
+                icon: FileText,
+                title: "PDF ringkasan",
+                desc: "Angka ringkasan dan daftar pengiriman, tanpa nomor seri.",
+                run: exportPdf,
+              },
+            ] as const
+          ).map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              disabled={noData}
+              onClick={() => {
+                o.run()
+                setExportOpen(false)
+              }}
+              className="flex w-full items-start gap-3 rounded-2xl border border-[#d5dbe5] bg-white p-3.5 text-left active:bg-[#e3e9f3] disabled:opacity-50"
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#e3e9f3] text-[#24395c]">
+                <o.icon className="size-5" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-slate-900">{o.title}</span>
+                <span className="mt-0.5 block text-xs text-slate-500">{o.desc}</span>
+              </span>
+            </button>
+          ))}
+          {noData && !loading ? (
+            <p className="text-center text-xs text-slate-500">Tidak ada data pada periode ini.</p>
+          ) : null}
+        </div>
+      </BottomSheet>
+    </>
   )
 }
