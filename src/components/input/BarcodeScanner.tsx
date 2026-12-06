@@ -1,16 +1,12 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { X } from "lucide-react"
+import * as DialogPrimitive from "@radix-ui/react-dialog"
+import { CheckCircle2, Flashlight, FlashlightOff, X } from "lucide-react"
 import type { Html5Qrcode } from "html5-qrcode"
 
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { scanFeedback as playScanFeedback } from "@/lib/scan-feedback"
 import { extractStrictSerial } from "@/lib/serial"
 import { cn } from "@/lib/utils"
 
@@ -31,6 +27,7 @@ export default function BarcodeScanner({
   onClose,
   onResult,
   kategori,
+  kode,
 }: BarcodeScannerProps) {
   const scannerRef = useRef<Html5Qrcode | null>(null)
   const scannedListRef = useRef<string[]>([])
@@ -40,9 +37,9 @@ export default function BarcodeScanner({
   const [scannedList, setScannedList] = useState<string[]>([])
   const [scanFeedback, setScanFeedback] = useState<string | null>(null)
   const [showList, setShowList] = useState(false)
+  const [torchSupported, setTorchSupported] = useState(false)
+  const [torchOn, setTorchOn] = useState(false)
 
-  const badgePopupWrapRef = useRef<HTMLDivElement>(null)
-  const popupPanelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!isOpen) {
@@ -70,24 +67,12 @@ export default function BarcodeScanner({
   }, [scannedList.length])
 
   useEffect(() => {
-    if (!showList) return
-
-    function handlePointerDown(e: PointerEvent) {
-      const t = e.target as Node
-      if (popupPanelRef.current?.contains(t)) return
-      if (badgePopupWrapRef.current?.contains(t)) return
-      setShowList(false)
-    }
-
-    document.addEventListener("pointerdown", handlePointerDown)
-    return () => document.removeEventListener("pointerdown", handlePointerDown)
-  }, [showList])
-
-  useEffect(() => {
     if (!isOpen) {
       scannerRef.current?.stop().catch(() => {})
       scannerRef.current = null
       setCameraError(null)
+      setTorchSupported(false)
+      setTorchOn(false)
       return
     }
 
@@ -145,7 +130,8 @@ export default function BarcodeScanner({
             const next = [...scannedListRef.current, sn]
             scannedListRef.current = next
             setScannedList(next)
-            setScanFeedback(`✓ ${sn} ditambahkan`)
+            setScanFeedback(`${sn} terbaca`)
+            playScanFeedback(true)
 
             if (feedbackTimeoutRef.current) {
               clearTimeout(feedbackTimeoutRef.current)
@@ -157,6 +143,14 @@ export default function BarcodeScanner({
           },
           undefined
         )
+        try {
+          const caps = html5QrCode.getRunningTrackCapabilities() as MediaTrackCapabilities & {
+            torch?: boolean
+          }
+          if (!cancelled && caps.torch) setTorchSupported(true)
+        } catch {
+          // kamera tanpa info kemampuan: tombol senter tidak ditampilkan
+        }
       } catch {
         if (!cancelled) {
           setCameraError(
@@ -179,10 +173,19 @@ export default function BarcodeScanner({
     }
   }, [isOpen, kategori])
 
-  const instruction =
-    kategori === "front-load"
-      ? "Arahkan ke stiker di SAMPING dus"
-      : "Arahkan ke stiker di DEPAN dus"
+  const posisi = kategori === "front-load" ? "SAMPING" : "DEPAN"
+
+  async function toggleTorch() {
+    const next = !torchOn
+    try {
+      await scannerRef.current?.applyVideoConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      })
+      setTorchOn(next)
+    } catch {
+      setTorchSupported(false)
+    }
+  }
 
   const handleOpenChange = (open: boolean) => {
     if (!open) {
@@ -212,36 +215,49 @@ export default function BarcodeScanner({
   const n = scannedList.length
 
   return (
-    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-      <DialogContent
-        showClose={false}
-        onPointerDownOutside={(e) => e.preventDefault()}
-        className={cn(
-          "flex max-h-[100dvh] flex-col gap-0 overflow-hidden p-0",
-          "top-0 left-0 h-full w-full max-w-full translate-x-0 translate-y-0 rounded-none border-0 shadow-none",
-          "sm:top-[50%] sm:left-[50%] sm:h-auto sm:max-h-[90vh] sm:max-w-lg sm:translate-x-[-50%] sm:translate-y-[-50%] sm:rounded-xl sm:border sm:shadow-lg"
-        )}
-        aria-describedby={undefined}
-      >
-        <DialogTitle className="sr-only">Pindai barcode nomor seri</DialogTitle>
-        <DialogDescription className="sr-only">
-          Pindai beberapa nomor seri dalam satu sesi, lalu ketuk Selesai untuk
-          menambahkan ke formulir.
-        </DialogDescription>
+    <DialogPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Content
+          onPointerDownOutside={(e) => e.preventDefault()}
+          className="fixed inset-0 z-50 flex flex-col bg-black text-white outline-none"
+        >
+          <DialogPrimitive.Title className="sr-only">Pindai barcode nomor seri</DialogPrimitive.Title>
+          <DialogPrimitive.Description className="sr-only">
+            Pindai beberapa nomor seri dalam satu sesi, lalu ketuk Selesai untuk menambahkan ke formulir.
+          </DialogPrimitive.Description>
 
-        <div className="relative flex min-h-0 flex-1 flex-col bg-black">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="absolute top-2 left-2 z-20 h-8 shrink-0 px-3 text-xs"
-            onClick={() => handleOpenChange(false)}
-          >
-            Batal
-          </Button>
+          <div className="absolute inset-x-0 top-0 z-20 flex items-center gap-2 bg-gradient-to-b from-black/70 to-transparent px-3 pb-6 pt-[max(env(safe-area-inset-top),12px)]">
+            <button
+              type="button"
+              onClick={() => handleOpenChange(false)}
+              className="flex h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-sm font-semibold backdrop-blur active:bg-white/25"
+            >
+              <X className="size-4" />
+              Tutup
+            </button>
+            <div className="min-w-0 flex-1 text-center">
+              <p className="truncate text-sm font-bold">{kode ?? "Scan nomor seri"}</p>
+              <p className="truncate text-xs text-white/75">Stiker di {posisi} dus</p>
+            </div>
+            {torchSupported ? (
+              <button
+                type="button"
+                onClick={() => void toggleTorch()}
+                aria-label={torchOn ? "Matikan senter" : "Nyalakan senter"}
+                className={cn(
+                  "grid size-10 place-items-center rounded-xl backdrop-blur",
+                  torchOn ? "bg-amber-300 text-slate-900" : "bg-white/15"
+                )}
+              >
+                {torchOn ? <FlashlightOff className="size-4" /> : <Flashlight className="size-4" />}
+              </button>
+            ) : (
+              <div className="w-[76px]" aria-hidden />
+            )}
+          </div>
 
           {cameraError ? (
-            <div className="text-background flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm">
+            <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center text-sm">
               <p>{cameraError}</p>
               <Button type="button" variant="secondary" onClick={onClose}>
                 Tutup
@@ -249,91 +265,94 @@ export default function BarcodeScanner({
             </div>
           ) : (
             <>
-              <div
-                id={scannerId}
-                className="min-h-[min(100dvh,480px)] w-full flex-1"
-              />
-              <div className="bg-background flex max-h-[45vh] min-h-0 flex-col gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-                <p className="text-muted-foreground text-center text-sm">
-                  {instruction}
-                </p>
-                <p className="text-muted-foreground text-center text-xs">
-                  Memindai otomatis… arahkan barcode ke dalam kotak
-                </p>
+              <div className="relative min-h-0 flex-1 overflow-hidden">
+                {/* html5-qrcode memberi container ini style inline position:relative. */}
+                <div className="absolute inset-0">
+                  <div
+                    id={scannerId}
+                    className="h-full w-full [&_video]:!h-full [&_video]:!w-full [&_video]:!object-cover"
+                  />
+                </div>
+                {/* Bingkai bidik hanya visual; pemindaian tetap seluruh frame. */}
+                <div className="pointer-events-none absolute inset-0 grid place-items-center">
+                  <div className="relative h-[28%] w-[78%] max-w-sm rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,.35)]">
+                    {["left-0 top-0 border-l-4 border-t-4 rounded-tl-2xl", "right-0 top-0 border-r-4 border-t-4 rounded-tr-2xl", "left-0 bottom-0 border-l-4 border-b-4 rounded-bl-2xl", "right-0 bottom-0 border-r-4 border-b-4 rounded-br-2xl"].map((c) => (
+                      <span key={c} className={cn("absolute size-7 border-white", c)} />
+                    ))}
+                  </div>
+                </div>
                 {scanFeedback ? (
-                  <p className="text-center text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                    {scanFeedback}
-                  </p>
+                  <div className="absolute inset-x-0 top-24 z-10 flex justify-center px-4">
+                    <div className="flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold shadow-lg">
+                      <CheckCircle2 className="size-4" />
+                      {scanFeedback}
+                    </div>
+                  </div>
                 ) : null}
+              </div>
 
-                {n > 0 ? (
-                  <div ref={badgePopupWrapRef} className="relative z-30 w-full">
-                    {showList ? (
-                      <div
-                        ref={popupPanelRef}
-                        className={cn(
-                          "border-border bg-background absolute bottom-full left-1/2 z-30 mb-2 w-[260px] max-h-[220px] -translate-x-1/2 overflow-y-auto rounded-lg border p-3 shadow-lg"
-                        )}
-                        role="dialog"
-                        aria-label="Daftar nomor seri terscan"
-                      >
-                        <p className="text-muted-foreground mb-2 text-xs font-medium">
-                          Nomor seri terscan
-                        </p>
-                        <div className="flex flex-col gap-1">
-                          {scannedList.map((sn, i) => (
-                            <div
-                              key={`${sn}-${i}`}
-                              className="flex items-center justify-between gap-2"
-                            >
-                              <span className="font-mono text-sm break-all">
-                                {sn}
-                              </span>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="text-destructive hover:text-destructive size-8 shrink-0"
-                                aria-label={`Hapus ${sn}`}
-                                onClick={() => removeScannedAt(i)}
-                              >
-                                <X className="size-4" />
-                              </Button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
+              <div className="shrink-0 rounded-t-[20px] bg-white px-4 pt-3 text-slate-900 pb-[max(env(safe-area-inset-bottom),14px)]">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Sesi ini · <span className="text-slate-900">{n} nomor</span>
+                  </p>
+                  {n > 0 ? (
                     <button
                       type="button"
                       onClick={() => setShowList((v) => !v)}
-                      className="bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600 w-full rounded-full px-4 py-2 text-center text-sm font-medium text-white transition-colors"
+                      className="text-xs font-semibold text-[#35548a]"
                     >
-                      {n} terscan {showList ? "▲" : "▼"}
+                      {showList ? "Ringkas" : "Lihat semua"}
                     </button>
-                  </div>
-                ) : null}
-
-                <div className="flex justify-end pt-1">
-                  <Button
-                    type="button"
-                    size="lg"
-                    className={cn(
-                      "min-w-[10rem]",
-                      n > 0 &&
-                        "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600"
-                    )}
-                    disabled={n === 0}
-                    onClick={handleSelesai}
-                  >
-                    {n > 0 ? `Selesai (${n})` : "Selesai"}
-                  </Button>
+                  ) : null}
                 </div>
+                {n === 0 ? (
+                  <p className="py-2 text-sm text-slate-500">Arahkan kamera ke barcode nomor seri…</p>
+                ) : (
+                  <div
+                    className={cn(
+                      "mt-2 flex gap-1.5",
+                      showList ? "max-h-40 flex-wrap overflow-y-auto" : "overflow-x-auto"
+                    )}
+                  >
+                    {[...scannedList].reverse().map((sn, ri) => {
+                      const i = scannedList.length - 1 - ri
+                      return (
+                        <span
+                          key={sn}
+                          className={cn(
+                            "flex shrink-0 items-center gap-1 rounded-lg py-1 pl-2.5 pr-1 font-mono text-xs font-semibold",
+                            ri === 0 ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" : "bg-slate-100 text-slate-700"
+                          )}
+                        >
+                          {sn}
+                          <button
+                            type="button"
+                            aria-label={`Hapus ${sn}`}
+                            onClick={() => removeScannedAt(i)}
+                            className="grid size-5 place-items-center rounded text-slate-400 active:bg-slate-200"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </span>
+                      )
+                    })}
+                  </div>
+                )}
+                <Button
+                  type="button"
+                  size="lg"
+                  className="mt-3 w-full"
+                  disabled={n === 0}
+                  onClick={handleSelesai}
+                >
+                  {n > 0 ? `Selesai · masukkan ${n}` : "Selesai"}
+                </Button>
               </div>
             </>
           )}
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   )
 }
